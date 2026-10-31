@@ -1,0 +1,23 @@
+embodiment: ant
+
+# Ant already starts stably in the corridor task, so these values preserve the
+# current behavior while keeping the spawn contract consistent across walkers.
+walker:
+  initializer: upright
+
+spawn:
+  x_offset: 0.0
+  y: 0.0
+  z:
+  yaw: 0.0
+  start_y_noise: 0.0
+  start_yaw_noise: 0.0
+  # fixed | noise | corridor   and   fixed | noise | half_turn
+  start_y_mode: fixed
+  start_yaw_mode: fixed
+  # Clearance from the walls when start_y_mode is 'corridor'.
+  start_wall_margin: 1.0
+
+stability:
+  terminate_at_height:
+  settle_steps: 0

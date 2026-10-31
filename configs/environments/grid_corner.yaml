@@ -1,0 +1,59 @@
+# The hard course for the goal_grid sub-project.
+#
+# Plus walls, goal in a corner, and exactly ONE of the two walls sealing that
+# corner removed at random each episode. There is always precisely one route
+# in, two legs long; what changes episode to episode is which way round it
+# goes. The other three corners stay sealed.
+#
+# That is deliberately different from `walls: random` (grid_random.yaml),
+# which varies difficulty as well as route -- some layouts are trivial, some
+# are mazes -- and so cannot isolate whether the ant is reading its
+# surroundings. Here the journey is the same length every time and the only
+# thing to work out is which opening exists, which is exactly what the lidar
+# is for.
+#
+# Several keys below exist only because CourseConfig is shared with the
+# corridor backend. The grid section is what this backend reads.
+course:
+  length: 15.0
+  width: 15.0
+  start_x: 0.0
+  finish_margin: 0.0
+
+grid:
+  cell_size: 5.0
+  grid_size: 3
+  walls: corner
+  # Corners only. A cardinal goal is already reachable in the plus, so it
+  # would open no wall and quietly be an easy-course episode mixed into a
+  # hard-course run.
+  goal_set: diagonal
+  goal_encoding: egocentric
+  goal_radius: 1.0
+
+corridors:
+  width:
+  count: 0
+  spacing: 0.0
+  wall_height: 3.0
+
+sensors:
+  ray_count: 16
+  ray_length: 5.0
+
+reward:
+  mode: sparse
+  progress_weight: 0.0
+  forward_velocity_reward_weight: 1.0
+  target_velocity: 3.0
+  finish_bonus: 10.0
+  fall_penalty: 15.0
+
+termination:
+  # A corner is a two-leg journey, so allow more time than the plus.
+  fall_height: -0.75
+  max_episode_seconds: 40.0
+
+simulation:
+  physics_timestep: 0.005
+  control_timestep: 0.025

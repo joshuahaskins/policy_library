@@ -1,0 +1,7 @@
+dm_control
+protobuf>=6.31.1
+shimmy[dm-control]
+gymnasium
+numpy
+pyyaml
+pytest

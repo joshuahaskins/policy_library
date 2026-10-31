@@ -1,0 +1,27 @@
+embodiment: cmu_humanoid
+
+# This alias uses the same dm_control CMU humanoid walker as ``humanoid`` in
+# the project code, so it starts from the same tuned pose defaults.
+walker:
+  model_version: 2020
+  initializer: mocap
+  mocap_key: CMU_077_02
+  mocap_version: 2019
+
+spawn:
+  x_offset: 0.0
+  y: 0.0
+  z: 0.0
+  yaw: 0.0
+  start_y_noise: 0.0
+  start_yaw_noise: 0.0
+  # fixed | noise | corridor   and   fixed | noise | half_turn
+  start_y_mode: fixed
+  start_yaw_mode: fixed
+  # Clearance from the walls when start_y_mode is 'corridor'.
+  start_wall_margin: 0.6
+
+stability:
+  # RunThroughCorridor applies this to end effectors, including the feet.
+  terminate_at_height: -0.5
+  settle_steps: 0

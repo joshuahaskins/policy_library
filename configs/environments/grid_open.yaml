@@ -1,0 +1,57 @@
+# Training course for the goal_grid sub-project.
+#
+# A 3x3 grid of 5 m cells with no interior walls, so all eight goals are
+# reachable. The hard version: corners included.
+#
+# Several keys below exist only because CourseConfig is shared with the
+# corridor backend. length/width/start_x/finish_margin and the turn fields are
+# unused here -- the grid section is what this backend reads.
+course:
+  length: 15.0
+  width: 15.0
+  start_x: 0.0
+  finish_margin: 0.0
+
+grid:
+  cell_size: 5.0
+  grid_size: 3
+  # plus | open | random
+  walls: open
+  # cardinal is the only reachable set under 'plus': a sealed corner cannot
+  # be entered, and asking for one raises rather than running an unwinnable
+  # episode.
+  goal_set: all
+  # egocentric | absolute -- see goal_grid/README.md. Egocentric gives a
+  # per-step directional signal; absolute is the pure task-ID formulation.
+  goal_encoding: egocentric
+  # Success radius around the goal cell centre. With cell_size 5.0 the goal
+  # centre is 5 m from spawn, so this asks for a 4 m journey.
+  goal_radius: 1.0
+
+corridors:
+  width:
+  count: 0
+  spacing: 0.0
+  wall_height: 3.0
+
+sensors:
+  ray_count: 16
+  ray_length: 5.0
+
+reward:
+  # Sparse binary, matching the corridor experiments so the anchored critic
+  # term sees the same shape of problem.
+  mode: sparse
+  progress_weight: 0.0
+  forward_velocity_reward_weight: 1.0
+  target_velocity: 3.0
+  finish_bonus: 10.0
+  fall_penalty: 15.0
+
+termination:
+  fall_height: -0.75
+  max_episode_seconds: 25.0
+
+simulation:
+  physics_timestep: 0.005
+  control_timestep: 0.025

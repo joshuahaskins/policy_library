@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "goal-grid-env"
+version = "0.1.0"
+description = "Goal-conditioned grid locomotion environments built on dm_control."
+requires-python = ">=3.12"
+dependencies = [
+    "dm_control",
+    "protobuf>=6.31.1",
+    "shimmy[dm-control]",
+    "gymnasium",
+    "numpy",
+    "pyyaml",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

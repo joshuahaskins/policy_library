@@ -1,0 +1,32 @@
+embodiment: humanoid
+
+# The CMU mocap initializer replaces the static upright/T-pose-like reset with
+# a pose sampled from a human motion capture clip. Switch initializer to
+# ``upright`` if the remote install does not include the mocap dataset.
+walker:
+  model_version: 2020
+  initializer: mocap
+  mocap_key: CMU_077_02
+  mocap_version: 2019
+
+# The spawn position is a displacement applied after mocap initialization.
+# Keep z at zero so the initializer's ground-aligned vertical pose is retained.
+spawn:
+  x_offset: 0.0
+  y: 0.0
+  z: 0.0
+  yaw: 0.0
+  start_y_noise: 0.0
+  start_yaw_noise: 0.0
+  # fixed | noise | corridor   and   fixed | noise | half_turn
+  start_y_mode: fixed
+  start_yaw_mode: fixed
+  # Clearance from the walls when start_y_mode is 'corridor'.
+  start_wall_margin: 0.6
+
+stability:
+  # RunThroughCorridor compares this threshold with every end effector,
+  # including feet at ground level. A positive torso-style threshold would
+  # therefore terminate a healthy standing pose on its first control step.
+  terminate_at_height: -0.5
+  settle_steps: 0
