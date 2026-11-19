@@ -1,0 +1,7 @@
+meta: {id: mixture_test, version: 1}
+mixture:
+  sampling: round_robin
+  courses:
+    - {path: corridor.yaml, weight: 1}
+    - {path: gap.yaml, weight: 1}
+    - {path: obstacle.yaml, weight: 2}

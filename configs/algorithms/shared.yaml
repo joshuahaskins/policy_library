@@ -1,0 +1,39 @@
+# Settings shared by every algorithm, so a comparison between SAC, TD3 and
+# DDPG differs only in the algorithm itself. An algorithm file may override a
+# key here; the trainer records every override in metadata.json and warns, so
+# add a comment in that file saying why.
+#
+# Values are placeholders until the team fixes the budgets.
+
+# --- run length --------------------------------------------------------
+total_timesteps: 500000
+
+# --- replay and updates (passed to Stable Baselines3) ------------------
+learning_starts: 10000
+buffer_size: 1000000
+batch_size: 256
+gamma: 0.99
+tau: 0.005
+learning_rate: 0.0003
+train_freq: 1
+gradient_steps: 1
+
+# --- networks ----------------------------------------------------------
+# Same actor and critic sizes for every algorithm.
+net_arch:
+  pi: [256, 256]
+  qf: [256, 256]
+activation: relu        # relu | tanh | elu
+
+# --- evaluation and checkpoints ----------------------------------------
+eval:
+  every_steps: 25000    # 0 disables periodic evaluation
+  episodes: 20
+  seed: 10000           # episode k uses seed + k, the same for every run
+checkpoint_every_steps: 50000
+
+# "Episodes to target success": first training episode at which the success
+# rate over the last `window` episodes reaches `rate`.
+target_success:
+  rate: 0.8
+  window: 50

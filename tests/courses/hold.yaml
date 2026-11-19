@@ -1,0 +1,21 @@
+meta: {id: hold, version: 1, skill: arrive_hold}
+start: {cell: [0, 0], heading: toward_goal}
+grid:
+  cell_size: 5.0
+  grid_size: 5
+  walls: none
+  fixed_goal: [1, 0]
+  hold_steps: 20
+sensors:
+  ray_count: 16
+  ray_length: 5.0
+reward:
+  mode: sparse
+  target_velocity: 3.0
+  finish_bonus: 10.0
+termination:
+  fall_height: -0.75
+  max_episode_seconds: 25.0
+simulation:
+  physics_timestep: 0.005
+  control_timestep: 0.025

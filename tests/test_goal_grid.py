@@ -331,12 +331,13 @@ class EnvironmentTests(unittest.TestCase):
         emitted = task.get_policy_observation(env.physics)
 
         self.assertEqual(emitted.shape, (task.policy_observation_size,))
-        self.assertEqual(task.policy_observation_size, 16 + 2)
+        # 16 lidar rays, 8 downward rays at each of 2 radii, 2 goal numbers.
+        self.assertEqual(task.policy_observation_size, 16 + 16 + 2)
 
-    def test_gym_observation_is_171(self):
-        """169 for the corridor plus the two goal numbers. Stated here
-        because it is the number that makes every existing checkpoint
-        unloadable in this environment."""
+    def test_gym_observation_is_187(self):
+        """169 for the corridor, 16 downward rays, and the two goal numbers.
+        Stated here because it is the number that makes every checkpoint
+        trained before the downward rays unloadable in this environment."""
         from goal_grid_env.environments import make_gym_environment
 
         env = make_gym_environment(
@@ -347,7 +348,7 @@ class EnvironmentTests(unittest.TestCase):
             max_episode_steps=20,
         )
 
-        self.assertEqual(env.observation_space.shape, (171,))
+        self.assertEqual(env.observation_space.shape, (187,))
 
     def test_goal_is_always_drawn_from_the_configured_set(self):
         env = self.make()

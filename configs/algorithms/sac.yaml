@@ -1,0 +1,3 @@
+algorithm: sac
+ent_coef: auto
+target_entropy: auto

@@ -22,7 +22,7 @@ import numpy as np
 from dm_control import composer
 from dm_control.locomotion.walkers import ant
 
-from . import camera, goal_grid_geometry as geometry
+from . import camera, course_layout as layout_geometry, goal_grid_geometry as geometry
 from .base_task import MetricRunThroughCorridor
 from .embodiments import make_humanoid_walker
 
@@ -35,6 +35,8 @@ GOAL_RGBA = (0.15, 0.8, 0.25, 0.55)
 # non-colliding, because the lidar rectangles and the rendered scene must
 # agree with the physics. See GoalGridArena.apply_walls.
 HIDDEN_RGBA = (0.0, 0.0, 0.0, 0.0)
+OBSTACLE_RGBA = (0.45, 0.3, 0.2, 1.0)
+PIT_RGBA = (0.08, 0.08, 0.1, 1.0)
 
 
 class GoalGridArena(composer.Arena):
@@ -45,11 +47,19 @@ class GoalGridArena(composer.Arena):
     is what makes ``walls: random`` possible at all -- composer compiles the
     model once per environment, so a layout that needs new geoms would need a
     new environment.
+
+    Course features (doorways, obstacles, floor gaps) follow the same rule:
+    the arena builds the union of every course it hosts -- one course, or all
+    the courses of a generalist mixture -- and ``apply_layout`` switches each
+    feature on or off per episode. A floor gap is a hole in the tiled floor
+    with a removable filler block, so the same model can have the trench or
+    not.
     """
 
-    def _build(self, config):
+    def _build(self, config, layouts=None):
         super()._build(name="goal_grid")
         self._config = config
+        self._layouts = tuple(layouts or (config,))
         self._cell_size = float(config.cell_size)
         self._grid_size = int(config.grid_size)
         self._half = geometry.half_extent(self._grid_size)
@@ -57,7 +67,15 @@ class GoalGridArena(composer.Arena):
 
         self._closed_segments = frozenset()
         self._goal_cell = (self._half, 0)
+        self._final_cell = self._goal_cell
+        self._start_xy = np.zeros(2, dtype=np.float64)
         self._segment_geoms = {}
+        self._door_geoms = {}
+        self._obstacle_geoms = {}
+        self._gap_fillers = {}
+        self._active_doors = frozenset()
+        self._active_obstacles = frozenset()
+        self._active_gaps = frozenset()
 
         self._mjcf_root.asset.add(
             "texture",
@@ -70,18 +88,10 @@ class GoalGridArena(composer.Arena):
             height=512,
         )
 
-        self._floor = self._mjcf_root.worldbody.add(
-            "geom",
-            name="floor",
-            type="box",
-            pos=[0.0, 0.0, -0.05],
-            size=[self._extent, self._extent, 0.05],
-            rgba=list(FLOOR_RGBA),
-            friction=[1.0, 0.005, 0.0001],
-        )
-
+        self._build_floor()
         self._build_boundary_walls()
         self._build_interior_walls()
+        self._build_features()
         self._build_goal_marker()
 
         # The offscreen framebuffer must be sized before first render or a
@@ -112,6 +122,115 @@ class GoalGridArena(composer.Arena):
         )
 
     # -- construction ---------------------------------------------------
+
+    def _build_floor(self):
+        """One floor box, or tiles around every trench any hosted course uses."""
+        cs = self._cell_size
+        self._gap_rects_all = sorted(
+            {layout_geometry.gap_rect(gap, cs) for layout in self._layouts for gap in layout.floor_gaps}
+        )
+        outer = (-self._extent, self._extent, -self._extent, self._extent)
+        self._floor_geoms = []
+
+        if not self._gap_rects_all:
+            self._floor = self._mjcf_root.worldbody.add(
+                "geom",
+                name="floor",
+                type="box",
+                pos=[0.0, 0.0, -0.05],
+                size=[self._extent, self._extent, 0.05],
+                rgba=list(FLOOR_RGBA),
+                friction=[1.0, 0.005, 0.0001],
+            )
+            self._floor_geoms.append(self._floor)
+            self._pit = None
+
+            return
+
+        for index, rect in enumerate(layout_geometry.subtract_rects(outer, self._gap_rects_all)):
+            pos, size = layout_geometry.rect_box(rect, -0.1, 0.0)
+            self._floor_geoms.append(
+                self._mjcf_root.worldbody.add(
+                    "geom",
+                    name=f"floor_{index:02d}",
+                    type="box",
+                    pos=pos,
+                    size=size,
+                    rgba=list(FLOOR_RGBA),
+                    friction=[1.0, 0.005, 0.0001],
+                )
+            )
+
+        self._floor = self._floor_geoms[0]
+
+        for index, rect in enumerate(self._gap_rects_all):
+            pos, size = layout_geometry.rect_box(rect, -0.1, 0.0)
+            self._gap_fillers[rect] = self._mjcf_root.worldbody.add(
+                "geom",
+                name=f"gap_filler_{index:02d}",
+                type="box",
+                pos=pos,
+                size=size,
+                rgba=list(FLOOR_RGBA),
+                friction=[1.0, 0.005, 0.0001],
+            )
+
+        # The bottom of every trench. Touching it means the walker fell in.
+        self._pit_depth = max(float(layout.gap_depth) for layout in self._layouts)
+        self._pit = self._mjcf_root.worldbody.add(
+            "geom",
+            name="gap_pit",
+            type="box",
+            pos=[0.0, 0.0, -self._pit_depth - 0.05],
+            size=[self._extent, self._extent, 0.05],
+            rgba=list(PIT_RGBA),
+        )
+
+    def _build_features(self):
+        cs = self._cell_size
+        wall_height = float(self._config.wall_height)
+
+        for layout in self._layouts:
+            for opening in layout.openings:
+                if opening in self._door_geoms:
+                    continue
+
+                geoms = []
+
+                for index, rect in enumerate(layout_geometry.opening_piece_rects(opening, cs)):
+                    pos, size = layout_geometry.rect_box(rect, 0.0, wall_height)
+                    (ax, ay), (bx, by) = opening[0]
+                    name = f"door_{ax}_{ay}__{bx}_{by}_{len(self._door_geoms)}_{index}".replace("-", "n")
+                    geoms.append(
+                        (
+                            rect,
+                            self._mjcf_root.worldbody.add(
+                                "geom", name=name, type="box", pos=pos, size=size, rgba=list(WALL_RGBA)
+                            ),
+                        )
+                    )
+
+                self._door_geoms[opening] = geoms
+
+            for obstacle in layout.obstacles:
+                if obstacle in self._obstacle_geoms:
+                    continue
+
+                rect = layout_geometry.obstacle_rect(obstacle, cs)
+                height = wall_height if obstacle[3] is None else float(obstacle[3])
+                pos, size = layout_geometry.rect_box(rect, 0.0, height)
+                self._obstacle_geoms[obstacle] = (
+                    rect,
+                    height,
+                    self._mjcf_root.worldbody.add(
+                        "geom",
+                        name=f"obstacle_{len(self._obstacle_geoms):02d}",
+                        type="box",
+                        pos=pos,
+                        size=size,
+                        rgba=list(OBSTACLE_RGBA),
+                    ),
+                )
 
     def _wall_size(self, horizontal: bool):
         half_length = self._cell_size / 2.0
@@ -225,30 +344,81 @@ class GoalGridArena(composer.Arena):
         height = float(self._config.wall_height)
 
         for segment, geom in self._segment_geoms.items():
-            active = segment in self._closed_segments
-            bound = physics.bind(geom)
-            bound.contype = 1 if active else 0
-            bound.conaffinity = 1 if active else 0
-            bound.rgba = list(WALL_RGBA if active else HIDDEN_RGBA)
-            position = np.array(bound.pos, dtype=np.float64)
-            position[2] = height / 2.0 if active else -10.0 * height
-            bound.pos = position
+            self._toggle(physics, geom, segment in self._closed_segments, height / 2.0, WALL_RGBA)
 
-    def apply_goal(self, physics, goal_cell):
+    @staticmethod
+    def _toggle(physics, geom, active: bool, z_active: float, rgba):
+        bound = physics.bind(geom)
+        bound.contype = 1 if active else 0
+        bound.conaffinity = 1 if active else 0
+        bound.rgba = list(rgba if active else HIDDEN_RGBA)
+        position = np.array(bound.pos, dtype=np.float64)
+        position[2] = z_active if active else -100.0
+        bound.pos = position
+
+    def apply_layout(self, physics, layout):
+        """Switch doorways, obstacles and floor gaps to match ``layout``."""
+        self._config = layout
+        self._active_doors = frozenset(layout.openings)
+        self._active_obstacles = frozenset(layout.obstacles)
+        cs = self._cell_size
+        self._active_gaps = frozenset(
+            layout_geometry.gap_rect(gap, cs) for gap in layout.floor_gaps
+        )
+        self._gap_depth = float(layout.gap_depth)
+        wall_height = float(self._config.wall_height)
+
+        for opening, pieces in self._door_geoms.items():
+            for _, geom in pieces:
+                self._toggle(physics, geom, opening in self._active_doors, wall_height / 2.0, WALL_RGBA)
+
+        for obstacle, (_, height, geom) in self._obstacle_geoms.items():
+            self._toggle(physics, geom, obstacle in self._active_obstacles, height / 2.0, OBSTACLE_RGBA)
+
+        for rect, geom in self._gap_fillers.items():
+            # The filler is present when the trench is NOT part of this course.
+            self._toggle(physics, geom, rect not in self._active_gaps, -0.05, FLOOR_RGBA)
+
+        bound = physics.bind(self._goal_marker)
+        size = np.array(bound.size, dtype=np.float64)
+        size[0] = float(layout.goal_radius)
+        bound.size = size
+
+    def apply_goal(self, physics, goal_cell, *, intermediate: bool = False):
+        """Move the target (and its marker). An intermediate target -- a
+        waypoint on the way -- leaves the episode's final goal unchanged."""
         self._goal_cell = tuple(goal_cell)
+
+        if not intermediate:
+            self._final_cell = self._goal_cell
+
         centre = geometry.cell_centre(self._goal_cell, self._cell_size)
         bound = physics.bind(self._goal_marker)
         bound.pos = np.array([centre[0], centre[1], 0.01], dtype=np.float64)
+
+    def set_episode_route(self, start_xy, final_cell):
+        """Where this episode starts and where it ends, for the progress metric."""
+        self._start_xy = np.asarray(start_xy, dtype=np.float64)[:2].copy()
+        self._final_cell = tuple(final_cell)
 
     # -- interface consumed by MetricRunThroughCorridor -------------------
 
     @property
     def goal_cell(self):
+        """The current target: the goal, or the waypoint being headed for."""
         return self._goal_cell
+
+    @property
+    def final_cell(self):
+        return self._final_cell
 
     @property
     def goal_position(self) -> np.ndarray:
         return geometry.cell_centre(self._goal_cell, self._cell_size)
+
+    @property
+    def final_position(self) -> np.ndarray:
+        return geometry.cell_centre(self._final_cell, self._cell_size)
 
     @property
     def cell_size(self) -> float:
@@ -260,30 +430,77 @@ class GoalGridArena(composer.Arena):
 
     @property
     def ground_geoms(self):
-        return (self._floor,)
+        return tuple(self._floor_geoms) + tuple(self._gap_fillers.values())
+
+    @property
+    def pit_geom(self):
+        return self._pit
+
+    @property
+    def active_gap_rects(self):
+        return tuple(sorted(self._active_gaps))
 
     @property
     def wall_rectangles(self):
-        """Footprints the lidar can strike: the perimeter plus live walls.
+        """Footprints the lidar can strike: the perimeter plus live walls,
+        doorway pieces and obstacles.
 
         Disabled walls are excluded, so the rays report the layout the walker
         can actually feel. A ray that stopped at a wall the walker walks
         through would be a lie in the observation vector.
         """
         rectangles = list(self._boundary_rectangles)
-        half_length = self._cell_size / 2.0
-        half_thickness = WALL_THICKNESS / 2.0
 
         for segment in self._closed_segments:
-            (ax, ay), (bx, by) = segment
-            horizontal = ax == bx
-            cx = (ax + bx) * self._cell_size / 2.0
-            cy = (ay + by) * self._cell_size / 2.0
-            dx = half_length if horizontal else half_thickness
-            dy = half_thickness if horizontal else half_length
-            rectangles.append((cx - dx, cx + dx, cy - dy, cy + dy))
+            rectangles.append(layout_geometry.segment_wall_rect(segment, self._cell_size))
+
+        for opening in self._active_doors:
+            rectangles.extend(rect for rect, _ in self._door_geoms[opening])
+
+        for obstacle in self._active_obstacles:
+            rectangles.append(self._obstacle_geoms[obstacle][0])
 
         return tuple(rectangles)
+
+    def surface_height(self, x: float, y: float) -> float:
+        """Height of whatever a downward ray at (x, y) would hit.
+
+        The top of a wall or obstacle, the bottom of a trench, or the floor.
+        Off the arena counts as a drop, though the perimeter wall means a
+        walker can never be there.
+        """
+        if abs(x) > self._extent or abs(y) > self._extent:
+            return -max(getattr(self, "_gap_depth", 1.0), 1.0)
+
+        top = None
+        wall_height = float(self._config.wall_height)
+
+        for rect in self._boundary_rectangles:
+            if layout_geometry.point_in_rect(x, y, rect):
+                top = wall_height
+
+        for segment in self._closed_segments:
+            if layout_geometry.point_in_rect(x, y, layout_geometry.segment_wall_rect(segment, self._cell_size)):
+                top = wall_height
+
+        for opening in self._active_doors:
+            if any(layout_geometry.point_in_rect(x, y, rect) for rect, _ in self._door_geoms[opening]):
+                top = wall_height
+
+        for obstacle in self._active_obstacles:
+            rect, height, _ = self._obstacle_geoms[obstacle]
+
+            if layout_geometry.point_in_rect(x, y, rect):
+                top = max(top or 0.0, height)
+
+        if top is not None:
+            return top
+
+        for rect in self._active_gaps:
+            if layout_geometry.point_in_rect(x, y, rect):
+                return -float(self._gap_depth)
+
+        return 0.0
 
     @property
     def obstacle_geom_names(self):
@@ -292,16 +509,18 @@ class GoalGridArena(composer.Arena):
         In the corridor arena, touching an obstacle is a failure that ends the
         episode. Here walls are the arena's structure, and brushing one while
         rounding a corner is ordinary driving -- inheriting that rule would
-        end most episodes at the first turn.
+        end most episodes at the first turn. Obstacle blocks follow the same
+        rule: the detour skill is about going round them, not about never
+        grazing one.
         """
         return frozenset()
 
     @property
     def path_length(self) -> float:
-        return float(np.linalg.norm(self.goal_position))
+        return float(np.linalg.norm(self.final_position - self._start_xy))
 
     def path_progress(self, xy_position) -> float:
-        """Distance closed towards the goal, for the completion metric.
+        """Distance closed towards the final goal, for the completion metric.
 
         Straight-line, not route distance: with walls that move per episode
         there is no single route to measure against, and this is a progress
@@ -310,7 +529,7 @@ class GoalGridArena(composer.Arena):
         start_distance = self.path_length
         remaining = float(
             np.linalg.norm(
-                self.goal_position - np.asarray(xy_position, dtype=np.float64)
+                self.final_position - np.asarray(xy_position, dtype=np.float64)
             )
         )
 
@@ -336,20 +555,111 @@ class GoalGridTask(MetricRunThroughCorridor):
     lidar ring and the metric plumbing are inherited unchanged from the
     corridor task, which is the point: the anchored critic term sees the same
     shape of problem in both sub-projects.
+
+    Each episode runs on one *layout*: the course itself, or one course of a
+    generalist mixture. ``self._config`` is switched to that layout at the
+    start of the episode, so every per-course setting (start, goals, reward,
+    hold rule) follows it, while the settings a mixture must share (sensors,
+    clock, physics) are identical by construction.
     """
 
-    def __init__(self, *args, config, **kwargs):
-        super().__init__(*args, config=config, **kwargs)
+    START_ATTEMPTS = 20
+    WALL_ATTEMPTS = 50
 
-        # Rays plus the two goal numbers. The wrapper reads this to size the
-        # observation space, so it must match get_policy_observation exactly.
-        self.policy_observation_size = int(config.ray_count) + 2
+    def __init__(self, *args, config, layouts=None, **kwargs):
+        super().__init__(*args, config=config, **kwargs)
+        self._layouts = tuple(layouts or (config,))
+        self._mixture_weights = self._resolve_mixture_weights(config, self._layouts)
+        self._mixture_sampling = config.mixture_sampling
+        self._round_robin = self._round_robin_order(self._mixture_weights)
+        self._round_robin_index = 0
+        self._layout_index = 0
+
+        # Rays, downward rays, then the two goal numbers. The wrapper reads
+        # this to size the observation space, so it must match
+        # get_policy_observation exactly.
+        self._down_ray_total = int(config.down_ray_count) * len(config.down_ray_radii)
+        self.policy_observation_size = int(config.ray_count) + self._down_ray_total + 2
         self._goal_cell = (geometry.half_extent(int(config.grid_size)), 0)
-        self._goal_candidates = self._resolve_goal_candidates(config)
+        self._goal_candidates_by_layout = [
+            self._resolve_goal_candidates(layout) for layout in self._layouts
+        ]
+        self._goal_candidates = self._goal_candidates_by_layout[0]
         self._warned_about_wall_sampling = False
+        self._warned_about_start_sampling_cells = False
         self._previous_potential = None
         self._initial_goal_distance = 1.0
         self._goal_schedule = deque()
+        self._targets = (self._goal_cell,)
+        self._target_index = 0
+        self._start_cell = (0, 0)
+        self._episode_start = None
+        self._steer_cell = self._goal_cell
+        self._route_key = None
+        self._hold_count = 0
+        self._waypoints_reached = 0
+        self._waypoint_event = False
+        self._fell_in_gap = False
+        self._sensor_yaw = 0.0
+
+    # -- mixture ---------------------------------------------------------
+
+    @staticmethod
+    def _resolve_mixture_weights(config, layouts):
+        if config.mixture and len(config.mixture) == len(layouts):
+            return tuple(float(weight) for _, weight in config.mixture)
+
+        return tuple(1.0 for _ in layouts)
+
+    @staticmethod
+    def _round_robin_order(weights):
+        """A cycle in which course i appears in proportion to its weight.
+
+        Smooth weighted round robin, so courses interleave rather than run
+        in blocks. Equal weights give a plain cycle 0, 1, 2, ...
+        """
+        if len(weights) == 1:
+            return (0,)
+
+        scale = 1.0 / min(weights)
+        counts = [max(1, int(round(w * scale))) for w in weights]
+        current = [0] * len(counts)
+        total = sum(counts)
+        order = []
+
+        for _ in range(total):
+            for index, count in enumerate(counts):
+                current[index] += count
+
+            chosen = max(range(len(counts)), key=lambda i: current[i])
+            current[chosen] -= total
+            order.append(chosen)
+
+        return tuple(order)
+
+    def _choose_layout(self, random_state) -> int:
+        if len(self._layouts) == 1:
+            return 0
+
+        if self._mixture_sampling == "uniform":
+            weights = np.asarray(self._mixture_weights, dtype=np.float64)
+
+            return int(random_state.choice(len(weights), p=weights / weights.sum()))
+
+        index = self._round_robin[self._round_robin_index % len(self._round_robin)]
+        self._round_robin_index += 1
+
+        return int(index)
+
+    @property
+    def layout(self):
+        return self._config
+
+    @property
+    def course_id(self):
+        layout = self._config
+
+        return layout.course_id or (layout.source_path and str(layout.source_path).rsplit("/", 1)[-1].rsplit(".", 1)[0])
 
     @staticmethod
     def _resolve_goal_candidates(config):
@@ -359,13 +669,24 @@ class GoalGridTask(MetricRunThroughCorridor):
         everything downstream -- goal sampling, the evaluation stratifier, the
         per-direction report -- keeps working with no special case: the set
         simply has one member.
+
+        Courses that set waypoints or goal offsets choose goals their own way
+        and have no candidate list.
         """
+        if config.waypoints or config.goal_offsets is not None:
+            return ()
+
         grid_size = int(config.grid_size)
 
         if config.fixed_goal is None:
             return geometry.goal_cells(config.goal_set, grid_size)
 
-        cell = geometry.parse_goal_cell(config.fixed_goal, grid_size)
+        if config.start_mode == "legacy":
+            cell = geometry.parse_goal_cell(config.fixed_goal, grid_size)
+        else:
+            from .course_fields import parse_cell
+
+            cell = parse_cell(config.fixed_goal, grid_size, "fixed_goal")
 
         # A corner course with a cardinal goal opens no wall, which would be
         # an easy-course episode wearing a hard-course name. Better to refuse
@@ -385,21 +706,168 @@ class GoalGridTask(MetricRunThroughCorridor):
     # -- episode setup ---------------------------------------------------
 
     def initialize_episode(self, physics, random_state):
-        self._goal_cell = self._sample_goal(random_state)
+        self._layout_index = self._choose_layout(random_state)
+        layout = self._layouts[self._layout_index]
+        self._config = layout
+        self._goal_candidates = self._goal_candidates_by_layout[self._layout_index]
+        self._arena.apply_layout(physics, layout)
+
+        self._start_cell = self._sample_start_cell(random_state)
+        self._targets = self._sample_targets(random_state, self._start_cell)
+        self._goal_cell = self._targets[-1]
+        self._target_index = 0
         self._apply_wall_layout(physics, random_state)
-        self._arena.apply_goal(physics, self._goal_cell)
+        self._arena.apply_goal(physics, self._targets[0], intermediate=len(self._targets) > 1)
+        self._hold_count = 0
+        self._waypoints_reached = 0
+        self._waypoint_event = False
+        self._fell_in_gap = False
+        self._route_key = None
+
+        if layout.start_mode == "legacy":
+            self._episode_start = None
+            start_xy = np.asarray(
+                [float(layout.spawn_x_offset), float(layout.spawn_y)], dtype=np.float64
+            )
+        else:
+            start_xy = self._sample_start_xy(random_state)
+            self._update_steer(start_xy)
+            yaw = self._sample_heading(random_state, start_xy)
+            self._episode_start = (float(start_xy[0]), float(start_xy[1]), yaw)
+
+        self._arena.set_episode_route(start_xy, self._goal_cell)
 
         super().initialize_episode(physics, random_state)
 
+        self._update_steer(self._current_position[:2])
         # Normalize the potential by this episode's own starting distance, so
         # a diagonal goal and a cardinal one are on the same scale. Set after
         # super(), which is what places the walker.
         self._initial_goal_distance = float(
-            np.linalg.norm(
-                self._arena.goal_position - self._current_position[:2]
-            )
+            np.linalg.norm(self._steer_position() - self._current_position[:2])
         )
         self._previous_potential = None
+
+    def _candidate_start_cells(self):
+        layout = self._config
+        cs = float(layout.cell_size)
+
+        if layout.start_mode == "cells":
+            return tuple(layout.start_cells)
+
+        if layout.start_mode == "legacy":
+            return (geometry.cell_containing(
+                [float(layout.spawn_x_offset), float(layout.spawn_y)], cs, int(layout.grid_size)
+            ),)
+
+        excluded = set(layout.waypoints[:1]) | set(layout.waypoints[-1:])
+
+        return tuple(
+            cell
+            for cell in geometry.cells(int(layout.grid_size))
+            if cell not in excluded
+            and not layout_geometry.blocked_near(layout, geometry.cell_centre(cell, cs))
+        )
+
+    def _sample_start_cell(self, random_state):
+        candidates = self._candidate_start_cells()
+
+        if self._config.goal_offsets is not None:
+            candidates = tuple(c for c in candidates if self._valid_offsets(c))
+        elif self._config.start_mode == "random":
+            # Drop starts walled off from every goal this course can ask for.
+            candidates = tuple(c for c in candidates if self._reachable_goals(c))
+
+            if not candidates:
+                raise ValueError(
+                    f"No start cell in course {self.course_id!r} has a goal offset "
+                    "that lands on a usable, reachable cell."
+                )
+
+        if not candidates:
+            raise ValueError(f"Course {self.course_id!r} has no usable start cell.")
+
+        return tuple(candidates[int(random_state.randint(len(candidates)))])
+
+    def _valid_offsets(self, start):
+        layout = self._config
+        half = geometry.half_extent(int(layout.grid_size))
+        cs = float(layout.cell_size)
+        closed = self._planning_walls()
+        valid = []
+
+        for di, dj in layout.goal_offsets:
+            goal = (start[0] + di, start[1] + dj)
+
+            if abs(goal[0]) > half or abs(goal[1]) > half:
+                continue
+
+            if layout_geometry.blocked_near(layout, geometry.cell_centre(goal, cs), max(float(layout.goal_radius), 0.1)):
+                continue
+
+            if closed is not None and layout_geometry.shortest_path(closed, int(layout.grid_size), start, goal) is None:
+                continue
+
+            valid.append(goal)
+
+        return valid
+
+    def _reachable_goals(self, start):
+        """Goals (or the waypoint route) this start can reach, by the walls
+        known before the episode; every goal for per-episode wall presets."""
+        layout = self._config
+        closed = self._planning_walls()
+        grid_size = int(layout.grid_size)
+
+        if layout.waypoints:
+            if closed is None or layout_geometry.route_reachable(closed, grid_size, start, layout.waypoints):
+                return tuple(layout.waypoints)
+
+            return ()
+
+        return tuple(
+            goal
+            for goal in self._goal_candidates
+            if goal != start
+            and (closed is None or layout_geometry.shortest_path(closed, grid_size, start, goal) is not None)
+        )
+
+    def _planning_walls(self):
+        """Blocking walls known before the episode's walls are drawn.
+
+        None for presets that sample walls per episode: their sampler is told
+        what must stay reachable instead.
+        """
+        if self._config.grid_walls in ("corner", "random"):
+            return None
+
+        return layout_geometry.static_closed(self._config)
+
+    def _sample_targets(self, random_state, start):
+        layout = self._config
+
+        if layout.waypoints:
+            return tuple(layout.waypoints)
+
+        if layout.goal_offsets is not None:
+            options = self._valid_offsets(start)
+
+            return (tuple(options[int(random_state.randint(len(options)))]),)
+
+        if self._goal_schedule:
+            return (tuple(self._goal_schedule.popleft()),)
+
+        if layout.start_mode == "random":
+            candidates = self._reachable_goals(start)
+        else:
+            # A fixed start keeps the strict check: an unreachable goal in
+            # the set is a course error, raised when the walls are applied.
+            candidates = tuple(c for c in self._goal_candidates if c != start)
+
+        if not candidates:
+            raise ValueError(f"Course {self.course_id!r}: the only goal is the start cell.")
+
+        return (candidates[int(random_state.randint(len(candidates)))],)
 
     def set_goal_schedule(self, cells):
         """Force the goal for the next N episodes, in order.
@@ -415,57 +883,279 @@ class GoalGridTask(MetricRunThroughCorridor):
         return len(self._goal_schedule)
 
     def _sample_goal(self, random_state):
-        if self._goal_schedule:
-            return self._goal_schedule.popleft()
-
-        index = int(random_state.randint(len(self._goal_candidates)))
-
-        return self._goal_candidates[index]
+        """Kept for callers of the original API: one goal from the candidates."""
+        return self._sample_targets(random_state, self._start_cell)[-1]
 
     def _apply_wall_layout(self, physics, random_state):
-        preset = self._config.grid_walls
+        layout = self._config
+        preset = layout.grid_walls
+        grid_size = int(layout.grid_size)
+        targets = self._targets
+        start = self._start_cell
+
+        def finish(closed):
+            return layout_geometry.passable_closed(
+                layout_geometry.edit_walls(closed, layout), layout.openings
+            )
 
         if preset == "corner":
             # One random route into the goal corner; everything else stays
             # sealed. Always solvable by construction, so no rejection loop.
-            closed = geometry.sample_corner_route(
-                random_state,
-                int(self._config.grid_size),
-                self._goal_cell,
+            closed = finish(
+                geometry.sample_corner_route(random_state, grid_size, self._goal_cell)
             )
         elif preset == "random":
-            closed, exhausted = geometry.sample_closed(
-                random_state,
-                int(self._config.grid_size),
-                float(self._config.wall_probability),
-                self._goal_cell,
-            )
+            closed = None
 
-            if exhausted and not self._warned_about_wall_sampling:
-                self._warned_about_wall_sampling = True
-                warnings.warn(
-                    "goal_grid: could not sample a wall layout leaving the "
-                    "goal reachable; falling back to no interior walls. "
-                    "Lower wall_probability.",
-                    RuntimeWarning,
-                    stacklevel=2,
+            for _ in range(self.WALL_ATTEMPTS):
+                candidate, _ = geometry.sample_closed(
+                    random_state,
+                    grid_size,
+                    float(layout.wall_probability),
+                    self._goal_cell,
+                    max_attempts=1,
+                    start=start,
                 )
-        else:
-            closed = geometry.closed_segments(
-                preset,
-                int(self._config.grid_size),
-            )
+                candidate = finish(candidate)
 
-            if self._goal_cell not in geometry.reachable_cells(
-                closed, int(self._config.grid_size)
-            ):
+                if layout_geometry.route_reachable(candidate, grid_size, start, targets):
+                    closed = candidate
+                    break
+
+            if closed is None:
+                closed = finish(frozenset())
+
+                if not self._warned_about_wall_sampling:
+                    self._warned_about_wall_sampling = True
+                    warnings.warn(
+                        "goal_grid: could not sample a wall layout leaving the "
+                        "goal reachable; falling back to no interior walls. "
+                        "Lower wall_probability.",
+                        RuntimeWarning,
+                        stacklevel=2,
+                    )
+        else:
+            closed = layout_geometry.static_closed(layout)
+
+        if not layout_geometry.route_reachable(closed, grid_size, start, targets):
+            if preset == "plus" and layout.start_mode == "legacy":
                 raise ValueError(
                     f"Goal cell {self._goal_cell} is unreachable under wall "
                     f"preset {preset!r}. A 'plus' arena cannot reach its "
                     "corners: use goal_set 'cardinal', or walls 'open'."
                 )
 
+            raise ValueError(
+                f"Course {self.course_id!r}: goal {targets[-1]} cannot be "
+                f"reached from start cell {start} with this episode's walls."
+            )
+
         self._arena.apply_walls(physics, closed)
+
+    def _sample_start_xy(self, random_state):
+        layout = self._config
+        cs = float(layout.cell_size)
+        centre = geometry.cell_centre(self._start_cell, cs)
+        jitter = float(layout.start_position_jitter)
+
+        if jitter <= 0.0:
+            return centre
+
+        for _ in range(self.START_ATTEMPTS):
+            candidate = centre + random_state.uniform(-jitter, jitter, size=2)
+
+            if not layout_geometry.blocked_near(layout, candidate) and self._clear_of_walls(candidate):
+                return candidate
+
+        if not self._warned_about_start_sampling_cells:
+            self._warned_about_start_sampling_cells = True
+            warnings.warn(
+                f"goal_grid: no clear jittered start found in {self._start_cell}; "
+                "using the cell centre. Lower start.position_jitter.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+
+        return centre
+
+    def _clear_of_walls(self, xy, margin: float = 0.6) -> bool:
+        return not any(
+            layout_geometry.point_in_rect(float(xy[0]), float(xy[1]), rect, margin)
+            for rect in self._arena.wall_rectangles
+        )
+
+    def _sample_heading(self, random_state, start_xy) -> float:
+        layout = self._config
+        heading = layout.start_heading
+
+        if heading == "random":
+            yaw = float(random_state.uniform(0.0, 2.0 * np.pi))
+        elif heading in ("toward_goal", "away_from_goal"):
+            offset = self._steer_position() - np.asarray(start_xy, dtype=np.float64)
+            yaw = float(np.arctan2(offset[1], offset[0]))
+
+            if heading == "away_from_goal":
+                yaw += np.pi
+        else:
+            choices = tuple(heading)
+            yaw = float(np.deg2rad(choices[int(random_state.randint(len(choices)))]))
+
+        jitter = np.deg2rad(float(layout.start_heading_jitter))
+
+        if jitter > 0.0:
+            yaw += float(random_state.uniform(-jitter, jitter))
+
+        return float((yaw + np.pi) % (2.0 * np.pi) - np.pi)
+
+    def _apply_start_pose(self, physics, random_state):
+        if self._episode_start is None:
+            super()._apply_start_pose(physics, random_state)
+
+            return
+
+        x, y, yaw = self._episode_start
+        layout = self._config
+        # RunThroughCorridor has already placed the walker at the base spawn
+        # (spawn_x_offset, spawn_y); move it by the difference.
+        self._walker.shift_pose(
+            physics,
+            position=[x - float(layout.spawn_x_offset), y - float(layout.spawn_y), 0.0],
+            quaternion=self._yaw_quaternion(yaw),
+            rotate_velocity=True,
+        )
+        self._spawn_y = y
+        self._spawn_yaw = yaw
+
+    # -- targets, route, success -----------------------------------------
+
+    def _steer_position(self) -> np.ndarray:
+        """Where the goal vector and dense reward point: the arena's current
+        target, or with route waypoints on, the next cell of the route."""
+        if self._config.route_waypoints:
+            return geometry.cell_centre(self._steer_cell, float(self._config.cell_size))
+
+        return self._arena.goal_position
+
+    def _update_steer(self, xy):
+        """The cell the goal vector points at: the target, or with route
+        waypoints on, the next cell on the shortest route to it (D3)."""
+        target = self._targets[self._target_index]
+
+        if not self._config.route_waypoints:
+            self._steer_cell = target
+
+            return
+
+        layout = self._config
+        cell = geometry.cell_containing(xy, float(layout.cell_size), int(layout.grid_size))
+        key = (cell, self._target_index)
+
+        if key == self._route_key:
+            return
+
+        self._route_key = key
+        path = layout_geometry.shortest_path(
+            self._arena._closed_segments, int(layout.grid_size), cell, target
+        )
+        self._steer_cell = path[1] if path and len(path) > 1 else target
+
+    def _check_success(self, physics, position) -> bool:
+        """Waypoints in order, then the goal, held for ``hold_steps`` steps."""
+        if not self._arena.is_at_target_position(position[:2]):
+            self._hold_count = 0
+
+            return False
+
+        if self._target_index < len(self._targets) - 1:
+            self._target_index += 1
+            self._waypoints_reached += 1
+            self._waypoint_event = True
+            self._arena.apply_goal(
+                physics,
+                self._targets[self._target_index],
+                intermediate=self._target_index < len(self._targets) - 1,
+            )
+            self._route_key = None
+            self._update_steer(position[:2])
+
+            return False
+
+        self._hold_count += 1
+
+        if self._hold_count >= max(1, int(self._config.hold_steps)):
+            self._waypoints_reached = len(self._targets)
+
+            return True
+
+        return False
+
+    def before_step(self, physics, action, random_state):
+        self._waypoint_event = False
+        super().before_step(physics, action, random_state)
+
+    def after_step(self, physics, random_state):
+        super().after_step(physics, random_state)
+
+        if self._arena.active_gap_rects and not self._success:
+            if self._touches_pit(physics) or self._termination_reason == "end_effector_below_height":
+                self._fell_in_gap = True
+                self._failure_termination = True
+                self._termination_reason = "fell_in_gap"
+
+        if not self._success:
+            self._update_steer(self._current_position[:2])
+
+    def should_terminate_episode(self, physics):
+        return self._fell_in_gap or super().should_terminate_episode(physics)
+
+    def get_discount(self, physics):
+        if self._fell_in_gap:
+            return 0.0
+
+        return super().get_discount(physics)
+
+    def _touches_pit(self, physics) -> bool:
+        pit = self._arena.pit_geom
+
+        if pit is None:
+            return False
+
+        pit_id = int(physics.bind(pit).element_id)
+        walker_ids = self._walker_nonfoot_geomids | set(
+            physics.bind(self._walker.ground_contact_geoms).element_id
+        )
+
+        for index in range(int(physics.data.ncon)):
+            contact = physics.data.contact[index]
+
+            if (contact.geom1 == pit_id and contact.geom2 in walker_ids) or (
+                contact.geom2 == pit_id and contact.geom1 in walker_ids
+            ):
+                return True
+
+        return False
+
+    def _is_disallowed_contact(self, contact):
+        """Non-foot contact with the floor ends the episode -- except at a
+        trench edge, where a shin brushing the lip is part of crossing.
+        Falling in is caught separately (pit contact / fall height)."""
+        if not super()._is_disallowed_contact(contact):
+            return False
+
+        gaps = self._arena.active_gap_rects
+
+        if not gaps:
+            return True
+
+        x, y, z = (float(v) for v in contact.pos)
+
+        if z < -0.02:
+            return False
+
+        return not any(
+            layout_geometry.point_in_rect(x, y, rect, layout_geometry.GAP_EDGE_MARGIN)
+            for rect in gaps
+        )
 
     # -- goal-specific behaviour -----------------------------------------
 
@@ -478,11 +1168,12 @@ class GoalGridTask(MetricRunThroughCorridor):
         *away* from the Left goal, and is identically zero for Up and Down.
         So the dense branch is replaced rather than inherited.
 
-        Sparse is unchanged from the corridor: 1.0 on reaching the goal.
-        Shaping, when enabled, is added on top of either.
+        Sparse is unchanged from the corridor: 1.0 on reaching the goal, and
+        1.0 on reaching each waypoint of a waypoint course. Shaping, when
+        enabled, is added on top of either.
         """
         if self._config.reward_mode == "sparse":
-            reward = 1.0 if self._success else 0.0
+            reward = 1.0 if (self._success or self._waypoint_event) else 0.0
         else:
             reward = self._goal_velocity_reward(physics)
 
@@ -505,7 +1196,7 @@ class GoalGridTask(MetricRunThroughCorridor):
             physics.bind(self._walker.root_body).subtree_linvel[:2],
             dtype=np.float64,
         )
-        offset = self._arena.goal_position - self._current_position[:2]
+        offset = self._steer_position() - self._current_position[:2]
         distance = float(np.linalg.norm(offset))
 
         if distance < 1e-6:
@@ -584,9 +1275,7 @@ class GoalGridTask(MetricRunThroughCorridor):
         """
         scale = max(self._initial_goal_distance, 1e-6)
         distance = float(
-            np.linalg.norm(
-                self._arena.goal_position - self._current_position[:2]
-            )
+            np.linalg.norm(self._steer_position() - self._current_position[:2])
         )
 
         return max(0.0, 1.0 - distance / scale)
@@ -598,12 +1287,60 @@ class GoalGridTask(MetricRunThroughCorridor):
         # is_at_target_position, which here is a radius around the goal cell
         # rather than a distance along a corridor. The obstacle-contact
         # branch never fires because obstacle_geom_names is empty.
+        #
+        # Order: lidar ring, downward rays, goal. With sensors.frame 'body'
+        # both ray sets turn with the walker; 'world' keeps them fixed.
+        if self._config.sensor_frame == "body":
+            self._sensor_yaw = self._walker_yaw(physics)
+        else:
+            self._sensor_yaw = 0.0
+
         rays = super().get_policy_observation(physics)
 
-        return np.concatenate([rays, self._goal_observation(physics)]).astype(
-            np.float32,
-            copy=False,
+        return np.concatenate(
+            [rays, self._down_ray_readings(), self._goal_observation(physics)]
+        ).astype(np.float32, copy=False)
+
+    def _ray_angle_offset(self) -> float:
+        return float(self._sensor_yaw)
+
+    def down_ray_points(self):
+        """World (x, y) of every downward ray, radius by radius."""
+        layout = self._config
+        count = int(layout.down_ray_count)
+
+        if count <= 0:
+            return np.zeros((0, 2), dtype=np.float64)
+
+        angles = np.linspace(0.0, 2.0 * np.pi, count, endpoint=False) + self._sensor_yaw
+        directions = np.stack([np.cos(angles), np.sin(angles)], axis=1)
+        origin = self._current_position[:2]
+
+        return np.concatenate(
+            [origin + radius * directions for radius in layout.down_ray_radii]
         )
+
+    def _down_ray_readings(self) -> np.ndarray:
+        """Downward lidar: distance from the torso down to whatever is below
+        each probe point, divided by down_ray_length and clipped to [0, 1].
+
+        Over flat floor this is the torso height (about 0.5 m for the ant,
+        reading ~0.26); over a 1 m deep trench about 0.76; over a wall or
+        obstacle top taller than the torso, 0. Every course has these rays, so a skill trained with
+        no gap in sight still sees the same observation shape as the gap
+        skill.
+        """
+        if self._down_ray_total == 0:
+            return np.zeros(0, dtype=np.float32)
+
+        length = float(self._config.down_ray_length)
+        torso_z = float(self._current_position[2])
+        heights = np.asarray(
+            [self._arena.surface_height(float(x), float(y)) for x, y in self.down_ray_points()],
+            dtype=np.float64,
+        )
+
+        return np.clip((torso_z - heights) / length, 0.0, 1.0).astype(np.float32)
 
     def _goal_observation(self, physics) -> np.ndarray:
         encoding = self._config.goal_encoding
@@ -612,7 +1349,7 @@ class GoalGridTask(MetricRunThroughCorridor):
             # Constant for the episode: which task this is, with no hint
             # about which way to go.
             return geometry.encode_cell(
-                self._goal_cell,
+                self._steer_cell if self._config.route_waypoints else self._arena.goal_cell,
                 int(self._config.grid_size),
             )
 
@@ -626,7 +1363,7 @@ class GoalGridTask(MetricRunThroughCorridor):
         elsewhere in the observation vector; in body frame +x is 'ahead' and
         the vector is directly actionable.
         """
-        offset = self._arena.goal_position - self._current_position[:2]
+        offset = self._steer_position() - self._current_position[:2]
         yaw = self._walker_yaw(physics)
         cos_yaw = np.cos(-yaw)
         sin_yaw = np.sin(-yaw)
@@ -673,10 +1410,16 @@ class GoalGridTask(MetricRunThroughCorridor):
                 "goal_j": int(self._goal_cell[1]),
                 "goal_distance": float(
                     np.linalg.norm(
-                        self._arena.goal_position
+                        self._arena.final_position
                         - self._current_position[:2]
                     )
                 ),
+                "course_id": self.course_id,
+                "start_i": int(self._start_cell[0]),
+                "start_j": int(self._start_cell[1]),
+                "waypoints_reached": int(self._waypoints_reached),
+                "waypoint_count": int(len(self._targets)),
+                "hold_steps_done": int(self._hold_count),
             }
         )
 
@@ -709,9 +1452,10 @@ def make_goal_grid_environment(
     embodiment,
     seed: int | None = None,
     max_episode_steps: int | None = None,
+    layouts=None,
 ):
     walker = make_goal_grid_walker(embodiment, config)
-    arena = GoalGridArena(config)
+    arena = GoalGridArena(config, layouts=layouts)
     task = GoalGridTask(
         walker=walker,
         arena=arena,
@@ -732,6 +1476,7 @@ def make_goal_grid_environment(
         physics_timestep=config.physics_timestep,
         control_timestep=config.control_timestep,
         config=config,
+        layouts=layouts,
         finish_bonus=config.finish_bonus,
     )
 

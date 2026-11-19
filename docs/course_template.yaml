@@ -1,0 +1,75 @@
+# Course file template: every field the environment reads, with its default.
+# Copy it to configs/environments/skills/S03_corner_left.yaml (or hard/,
+# generalist/) and delete what you don't need. Train with
+#   python scripts/train.py --env skills/S03_corner_left --algorithm sac --seed 0
+#
+# Conventions: cells are [i, j] with [0, 0] the centre cell (+i is +x/right,
+# +j is +y/up); names like up_right or left also work wherever a cell is
+# taken. A wall segment is the pair of neighbouring cells it separates.
+# Lengths are metres, angles degrees with 0 = +x and 90 = +y.
+
+meta:
+  id: S03_corner_left        # must match the file name; reported per episode as course_id
+  version: 1                 # bump (and make a _v2 file) once runs exist
+  skill: corner_left         # the library entry this course trains
+  description: L-shaped corridor turning left
+
+start:                       # omit the whole section to spawn in the centre (old behaviour)
+  cell: [0, -1]              # a cell, a list of cells (one drawn per episode), or random
+  heading: 90                # number, list of numbers, random, toward_goal or away_from_goal
+  position_jitter: 0.3       # +/- m around the cell centre, uniform in a square
+  heading_jitter: 15         # +/- degrees
+
+grid:
+  cell_size: 5.0
+  grid_size: 5               # odd, at least 3
+  wall_height: 3.0
+  walls: none                # preset: none | open | plus | corner | random
+  wall_probability: 0.5      # random preset only
+  closed_walls:              # segments closed on top of the preset
+    - [[0, -1], [-1, -1]]
+    - [[0, -1], [1, -1]]
+    - [[0, 0], [1, 0]]
+    - [[0, 0], [0, 1]]
+  removed_walls: []          # segments opened from the preset
+  openings: []               # a wall with a doorway; the wall is implied
+  #  - {segment: [[0, 0], [0, 1]], width: 1.5, offset: 0.0}   # offset along the wall from its centre
+  obstacles: []              # free-standing blocks
+  #  - {cell: [0, 0], offset: [0.0, 0.0], size: [0.6, 3.0], height: 1.0}   # size = full x, y extent; height defaults to wall_height
+  floor_gaps: []             # trenches; falling in ends the episode (fell_in_gap)
+  #  - {cell: [0, 0], crossing: y, width: 0.5, offset: 0.0, length: 5.0}
+  #    crossing = direction of travel across it (x or y); length defaults to the full cell.
+  #    A trench only spans its own cell: wall the cells beside it or the ant walks round.
+  gap_depth: 1.0
+  # Goal: one of fixed_goal, goal_set, goal_offsets or waypoints.
+  fixed_goal: [-1, 0]
+  # goal_set: cardinal       # cardinal | diagonal | all: the outer ring
+  # goal_offsets: [[1, 0], [0, 1], [-1, 0], [0, -1]]   # relative to the start cell, one drawn per episode
+  # waypoints: [[1, 0], [1, 1], [0, 1]]                # visited in order; the last is the goal
+  route_waypoints: false     # goal vector points at the next cell of the shortest route
+  goal_radius: 1.0
+  hold_steps: 0              # steps inside goal_radius needed for success (0 = on arrival)
+  goal_encoding: egocentric  # egocentric | absolute
+  shaping_weight: 0.0        # potential-based shaping on top of the reward
+  shaping_gamma: 0.99
+
+sensors:
+  ray_count: 16              # horizontal lidar ring
+  ray_length: 5.0
+  down_ray_count: 8          # downward rays per radius; keep identical across every skill
+  down_ray_radii: [1.0, 1.5]
+  down_ray_length: 2.0
+  frame: body                # body (default): both ray sets turn with the ant | world: fixed to the arena
+
+reward:
+  mode: dense                # dense | sparse (sparse: +1 at the goal and at each waypoint)
+  target_velocity: 3.0       # dense: speed towards the goal that earns full reward
+  finish_bonus: 10.0         # dense: added on success
+
+termination:
+  fall_height: -0.75
+  max_episode_seconds: 25.0
+
+simulation:
+  physics_timestep: 0.005
+  control_timestep: 0.025

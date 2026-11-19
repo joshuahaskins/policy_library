@@ -5,3 +5,6 @@ gymnasium
 numpy
 pyyaml
 pytest
+stable-baselines3>=2.3
+torch
+wandb>=0.15

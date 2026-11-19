@@ -13,6 +13,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from . import course_fields, course_layout
+
 try:
     import yaml
 except ModuleNotFoundError:
@@ -31,6 +33,16 @@ def course_config_dirs() -> tuple[Path, ...]:
 
 
 def find_course_config(difficulty: str) -> Path | None:
+    """Resolve a course name to its YAML file.
+
+    Accepts a bare name (``grid_plus``), a name inside a sub-folder of the
+    config directory (``skills/S01_straight_open``), or a path to a YAML file.
+    """
+    as_path = Path(difficulty)
+
+    if as_path.suffix in (".yaml", ".yml") and as_path.is_file():
+        return as_path.resolve()
+
     for directory in course_config_dirs():
         candidate = directory / f"{difficulty}.yaml"
 
@@ -49,7 +61,8 @@ EMBODIMENT_CONFIG_DIR = (
 
 REWARD_MODES = ("sparse", "dense")
 TURN_DIRECTIONS = ("left", "right")
-GRID_WALL_PRESETS = ("plus", "corner", "open", "random")
+GRID_WALL_PRESETS = ("plus", "corner", "open", "random", "none")
+MIXTURE_SAMPLING = ("round_robin", "uniform")
 GOAL_SETS = ("cardinal", "diagonal", "all")
 GOAL_ENCODINGS = ("absolute", "egocentric")
 
@@ -249,6 +262,41 @@ class CourseConfig:
     # policy-invariance guarantee to hold; it is stated here rather than read
     # from the SAC config because the environment cannot see that.
     shaping_gamma: float = 0.99
+    # --- skill-library fields (see course_fields.py) ---------------------
+    # meta
+    course_id: str | None = None
+    course_version: int | None = None
+    skill: str | None = None
+    description: str | None = None
+    # downward rays: every course has them, so every skill sees one shape
+    down_ray_count: int = 8
+    down_ray_radii: tuple[float, ...] = (1.0, 1.5)
+    down_ray_length: float = 2.0
+    # Rays turn with the walker, so a corridor looks the same whichever way
+    # it runs and a skill carries over between orientations.
+    sensor_frame: str = "body"
+    # start: "legacy" keeps the embodiment spawn block
+    start_mode: str = "legacy"
+    start_cells: tuple[tuple[int, int], ...] = ()
+    start_heading: tuple[float, ...] | str = (0.0,)
+    start_position_jitter: float = 0.0
+    start_heading_jitter: float = 0.0
+    # layout
+    closed_walls: tuple = ()
+    removed_walls: tuple = ()
+    openings: tuple = ()
+    obstacles: tuple = ()
+    floor_gaps: tuple = ()
+    gap_depth: float = 1.0
+    # goals
+    goal_offsets: tuple[tuple[int, int], ...] | None = None
+    hold_steps: int = 0
+    waypoints: tuple[tuple[int, int], ...] = ()
+    route_waypoints: bool = False
+    # generalist mixture: ((course file, weight), ...)
+    mixture: tuple[tuple[str, float], ...] = ()
+    mixture_sampling: str = "round_robin"
+    source_path: str | None = None
 
 
 def _section(data: dict[str, Any], name: str) -> dict[str, Any]:
@@ -331,8 +379,36 @@ def load_course_config(difficulty: str) -> CourseConfig:
 
     data = _load_yaml(path)
 
-    course = _section(data, "course")
-    corridors = _section(data, "corridors")
+    if "mixture" in data:
+        return _load_mixture(data, path)
+
+    config = _course_from_data(data)
+    config = replace(config, source_path=str(path))
+    course_layout.validate_course(config)
+
+    return config
+
+
+def _course_from_data(data: dict[str, Any]) -> CourseConfig:
+    unknown = set(data) - {
+        "difficulty", "embodiment", "meta", "course", "corridors", "grid",
+        "start", "sensors", "reward", "termination", "simulation",
+    }
+
+    if unknown:
+        raise ValueError(f"Unknown top-level section(s): {sorted(unknown)}")
+
+    grid = data.get("grid") or {}
+
+    if not isinstance(grid, dict):
+        raise ValueError("Invalid 'grid' section.")
+
+    course_fields.check_keys(grid, course_fields.GRID_KEYS, "grid")
+
+    # 'course' and 'corridors' are leftovers of the corridor backend. They
+    # stay readable for the original grid_* files but are optional.
+    course = data.get("course") or {}
+    corridors = data.get("corridors") or {}
     sensors = data.get("sensors") or {}
 
     if not isinstance(sensors, dict):
@@ -341,19 +417,27 @@ def load_course_config(difficulty: str) -> CourseConfig:
     reward = _section(data, "reward")
     termination = _section(data, "termination")
     simulation = _section(data, "simulation")
+    grid_fields = _goal_grid_fields(grid)
+    grid_size = grid_fields.get("grid_size", 3)
+    cell_size = grid_fields.get("cell_size", 5.0)
+    extent = grid_size * cell_size
+    extras = course_fields.parse_grid_extras(grid, grid_size, cell_size)
+    wall_height = extras.pop(
+        "wall_height", float(corridors.get("wall_height", 3.0))
+    )
 
     return CourseConfig(
-        length=float(course["length"]),
-        width=float(course["width"]),
-        start_x=float(course["start_x"]),
-        finish_margin=float(course["finish_margin"]),
-        progress_weight=float(reward["progress_weight"]),
+        length=float(course.get("length", extent)),
+        width=float(course.get("width", extent)),
+        start_x=float(course.get("start_x", 0.0)),
+        finish_margin=float(course.get("finish_margin", 0.0)),
+        progress_weight=float(reward.get("progress_weight", 0.0)),
         forward_velocity_reward_weight=float(
-            reward["forward_velocity_reward_weight"]
+            reward.get("forward_velocity_reward_weight", 1.0)
         ),
         target_velocity=float(reward["target_velocity"]),
-        finish_bonus=float(reward["finish_bonus"]),
-        fall_penalty=float(reward["fall_penalty"]),
+        finish_bonus=float(reward.get("finish_bonus", 0.0)),
+        fall_penalty=float(reward.get("fall_penalty", 0.0)),
         reward_mode=validate_reward_mode(reward.get("mode", "sparse")),
         turn_at=_as_optional_float(course.get("turn_at")),
         turn_direction=validate_turn_direction(
@@ -367,11 +451,149 @@ def load_course_config(difficulty: str) -> CourseConfig:
         corridor_width=_as_optional_float(corridors.get("width")),
         corridor_count=int(corridors.get("count", 0) or 0),
         corridor_spacing=float(corridors.get("spacing", 0.0) or 0.0),
-        wall_height=float(corridors.get("wall_height", 3.0)),
+        wall_height=wall_height,
         ray_count=int(sensors.get("ray_count", 32) or 32),
         ray_length=float(sensors.get("ray_length", 8.0) or 8.0),
-        **_goal_grid_fields(data.get("grid") or {}),
+        **course_fields.parse_sensors(sensors),
+        **course_fields.parse_meta(data.get("meta")),
+        **course_fields.parse_start(data.get("start"), grid_size),
+        **grid_fields,
+        **extras,
     )
+
+
+# Settings every course in a mixture must share: one environment hosts them
+# all, so the observation, the episode clock and the physics must agree.
+MIXTURE_SHARED_FIELDS = (
+    "grid_size",
+    "cell_size",
+    "wall_height",
+    "ray_count",
+    "ray_length",
+    "down_ray_count",
+    "down_ray_radii",
+    "down_ray_length",
+    "sensor_frame",
+    "goal_encoding",
+    "fall_height",
+    "max_episode_seconds",
+    "physics_timestep",
+    "control_timestep",
+)
+
+
+def _resolve_mixture_entry(entry: str, mixture_path: Path) -> str:
+    candidates = [
+        CONFIG_DIR / entry,
+        mixture_path.parent / entry,
+    ]
+
+    for candidate in candidates:
+        if candidate.suffix not in (".yaml", ".yml"):
+            candidate = candidate.with_suffix(".yaml")
+
+        if candidate.is_file():
+            return str(candidate.resolve())
+
+    raise ValueError(f"Mixture course {entry!r} not found next to {mixture_path} or in {CONFIG_DIR}.")
+
+
+def _load_mixture(data: dict[str, Any], path: Path) -> CourseConfig:
+    unknown = set(data) - {"meta", "mixture"}
+
+    if unknown:
+        raise ValueError(f"A mixture file holds only 'meta' and 'mixture'; found {sorted(unknown)}.")
+
+    mixture = data.get("mixture")
+
+    if not isinstance(mixture, dict):
+        raise ValueError("Invalid 'mixture' section.")
+
+    course_fields.check_keys(mixture, {"sampling", "courses"}, "mixture")
+    sampling = str(mixture.get("sampling", "round_robin"))
+
+    if sampling not in MIXTURE_SAMPLING:
+        raise ValueError(f"mixture.sampling must be one of {MIXTURE_SAMPLING}.")
+
+    entries = []
+
+    for item in mixture.get("courses") or []:
+        if isinstance(item, str):
+            item = {"path": item}
+
+        if not isinstance(item, dict) or "path" not in item:
+            raise ValueError("Each mixture course needs a 'path'.")
+
+        course_fields.check_keys(item, {"path", "weight"}, "mixture.courses")
+        weight = float(item.get("weight", 1.0))
+
+        if weight <= 0:
+            raise ValueError("Mixture weights must be positive.")
+
+        entries.append((_resolve_mixture_entry(str(item["path"]), path), weight))
+
+    if not entries:
+        raise ValueError("A mixture needs at least one course.")
+
+    layouts = [load_course_config(entry) for entry, _ in entries]
+
+    for layout in layouts:
+        if layout.mixture:
+            raise ValueError("Mixtures cannot nest.")
+
+    check_mixture_compatible(layouts)
+    meta = course_fields.parse_meta(data.get("meta"))
+
+    return replace(
+        layouts[0],
+        mixture=tuple(entries),
+        mixture_sampling=sampling,
+        source_path=str(path),
+        course_id=meta.get("course_id") or path.stem,
+        course_version=meta.get("course_version"),
+        skill=meta.get("skill"),
+        description=meta.get("description"),
+    )
+
+
+def check_mixture_compatible(layouts) -> None:
+    first = layouts[0]
+
+    for layout in layouts[1:]:
+        for field in MIXTURE_SHARED_FIELDS:
+            if getattr(layout, field) != getattr(first, field):
+                raise ValueError(
+                    f"Mixture courses disagree on {field!r}: "
+                    f"{getattr(first, field)!r} ({first.course_id or first.source_path}) vs "
+                    f"{getattr(layout, field)!r} ({layout.course_id or layout.source_path})."
+                )
+
+
+def load_mixture_layouts(config: CourseConfig, embodiment: str | None = None) -> tuple[CourseConfig, ...]:
+    """The courses an environment hosts: the course itself, or each mixture entry."""
+    if not config.mixture:
+        return (config,)
+
+    layouts = tuple(load_course_config(entry) for entry, _ in config.mixture)
+
+    if embodiment is not None:
+        layouts = tuple(apply_embodiment_config(layout, embodiment) for layout in layouts)
+
+    return layouts
+
+
+def _fixed_goal_text(value) -> str | None:
+    """fixed_goal as text: a name ("up_right") or "i,j" for a [i, j] list."""
+    if value in (None, "", "none"):
+        return None
+
+    if isinstance(value, (list, tuple)):
+        if len(value) != 2:
+            raise ValueError(f"fixed_goal {value!r}: expected [i, j].")
+
+        return f"{int(value[0])},{int(value[1])}"
+
+    return str(value)
 
 
 def _goal_grid_fields(grid: dict[str, Any]) -> dict[str, Any]:
@@ -388,11 +610,7 @@ def _goal_grid_fields(grid: dict[str, Any]) -> dict[str, Any]:
         "grid_walls": validate_grid_walls(grid.get("walls", "plus")),
         "wall_probability": float(grid.get("wall_probability", 0.5)),
         "goal_set": validate_goal_set(grid.get("goal_set", "cardinal")),
-        "fixed_goal": (
-            None
-            if grid.get("fixed_goal") in (None, "", "none")
-            else str(grid["fixed_goal"])
-        ),
+        "fixed_goal": _fixed_goal_text(grid.get("fixed_goal")),
         "goal_encoding": validate_goal_encoding(
             grid.get("goal_encoding", "egocentric")
         ),

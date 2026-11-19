@@ -30,7 +30,7 @@ Python 3.12 is required (`labmaze`, a dm_control dependency, has no wheels for n
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
-pip install -e ".[test]"
+pip install -e ".[train,test]"
 ```
 
 ## Use
@@ -48,6 +48,83 @@ obs, reward, terminated, truncated, info = env.step(env.action_space.sample())
 of the Gymnasium one. Useful options: `grid_walls`, `goal_set`, `fixed_goal`,
 `goal_encoding`, `cell_size`, `grid_size`, `reward_mode`, `shaping_weight`.
 
+## Course files
+
+Skill-library courses add a `meta`, a `start` and extra `grid` keys to the files
+above: explicit `closed_walls` / `removed_walls`, `openings` (doorways),
+`obstacles`, `floor_gaps`, `goal_offsets`, `waypoints`, `route_waypoints` and
+`hold_steps`. [`docs/course_template.yaml`](docs/course_template.yaml) lists every
+field with its default; copy it to start a new course. Courses are checked when they
+load: unknown keys, doorways that run off their wall, obstacles or trenches on the
+start or goal, and goals the walls make unreachable are all errors.
+
+Every course also has **downward rays**: 8 directions at 1.0 m and 1.5 m around the
+torso, reporting the drop to whatever is below (floor ≈ 0.26, a 1 m trench ≈ 0.76).
+They are on even where there is no trench, so every skill sees the same 187-number
+observation. Both ray sets turn with the ant (`sensors.frame: body`, the default), so
+a corridor reads the same whichever way it runs; `frame: world` restores the original
+ring fixed to the arena.
+
+A **generalist mixture** file lists courses instead of describing one:
+
+```yaml
+meta: {id: G_all_skills, version: 1}
+mixture:
+  sampling: round_robin      # round_robin | uniform
+  courses:
+    - {path: skills/S01_straight_open.yaml, weight: 1}
+    - {path: skills/S02_straight_corridor.yaml, weight: 1}
+```
+
+One environment hosts every listed course and switches walls, doorways, obstacles
+and trenches per episode; each episode reports its `course_id`, and evaluation
+reports success per course. Mixed courses must share grid size, cell size, sensors,
+clock and physics settings.
+
+## Train and evaluate
+
+SAC, TD3 and DDPG from Stable Baselines3, with one shared config so the only
+differences between them are the ones the algorithm files spell out:
+
+```
+configs/algorithms/
+  shared.yaml   replay, updates, network sizes, evaluation, budgets
+  sac.yaml      entropy settings
+  td3.yaml      policy delay, target smoothing, exploration noise
+  ddpg.yaml     exploration noise
+```
+
+```bash
+python scripts/train.py --env grid_plus --algorithm td3 --seed 0
+python scripts/train.py --env grid_plus --algorithm sac --seed 0 \
+    --total-timesteps 20000 --phase dev --set learning_starts=1000
+python scripts/evaluate.py runs/dev/sac/grid_plus/seed_0/<time>                 # own course
+python scripts/evaluate.py runs/dev/sac/grid_plus/seed_0/<time> --env grid_open # zero-shot
+```
+
+`--env` takes a course name, a name inside a sub-folder (`skills/S01_straight_open`)
+or a path to a YAML file. `--set key=value` overrides any algorithm key (dotted keys
+reach nested ones, e.g. `eval.episodes=5`) and is recorded in the run's metadata.
+`--wandb-project` also logs to Weights & Biases, grouped by phase and task, with the
+method as the job type and the algorithm as a tag.
+
+Each run writes:
+
+```
+runs/<phase>/<algorithm>/<task>/seed_<n>/<time>/
+  metadata.json        resolved configs, git commit, exact command, package versions
+  course.yaml          copy of the course file as trained
+  metrics/monitor.csv  one row per training episode (return, length, success, goal, end reason)
+  metrics/eval.csv     periodic deterministic evaluation on fixed seeds
+  checkpoints/         step_<n>_steps.zip and final.zip
+  summary.json         status, steps, episodes to target success, final success, wall time
+  eval/<time>/         stand-alone evaluations
+runs/index.csv         one row per finished run
+```
+
+Evaluation episode *k* always uses seed `eval.seed + k`, so every algorithm and
+method faces the same starts and goals.
+
 ## Tests
 
 ```bash
@@ -59,4 +136,6 @@ pytest
 Copied from the goal-grid sub-project of the `self-guided-learning` repository
 (`dm_control/`, commit 3c632e1 (2026-10-26)) and trimmed to the grid environment only: the
 corridor and legacy `custom` backends, their configs and tests were removed, and
-the package was renamed from `dm_control_experiments` to `goal_grid_env`. No training code is included.
+the package was renamed from `dm_control_experiments` to `goal_grid_env`. The trainer
+(`goal_grid_env/training/`) is new and uses stock Stable Baselines3; none of the
+research repository's refinement code is included.

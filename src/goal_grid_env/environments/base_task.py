@@ -164,12 +164,23 @@ class MetricRunThroughCorridor(corridor_tasks.RunThroughCorridor):
             self._obstacle_contact = True
             self._success = False
             self._termination_reason = "obstacle_contact"
-        elif self._arena.is_at_target_position(position[:2]):
+        elif self._check_success(physics, position):
             self._success = True
             self._termination_reason = "finish"
         elif getattr(self, "_failure_termination", False):
             self._success = False
             self._termination_reason = self._builtin_failure_reason(physics)
+
+    def _check_success(self, physics, position) -> bool:
+        """Whether this step completes the task. Subclasses add hold rules,
+        waypoint sequences and the like; the corridor test is just 'inside
+        the finish region'."""
+        del physics
+        return self._arena.is_at_target_position(position[:2])
+
+    def _ray_angle_offset(self) -> float:
+        """Rotation added to every ray angle; 0 keeps the ring in world frame."""
+        return 0.0
 
     def _builtin_failure_reason(self, physics):
         """Identify which RunThroughCorridor safety check ended the episode."""
@@ -335,7 +346,7 @@ class MetricRunThroughCorridor(corridor_tasks.RunThroughCorridor):
             2.0 * np.pi,
             ray_count,
             endpoint=False,
-        )
+        ) + self._ray_angle_offset()
         hits = []
 
         for angle in angles:

@@ -418,6 +418,7 @@ def sample_closed(
     wall_probability: float,
     goal: Cell,
     max_attempts: int = 50,
+    start: Cell = (0, 0),
 ) -> tuple[frozenset[Segment], bool]:
     """Sample a random wall layout that leaves ``goal`` reachable.
 
@@ -439,7 +440,7 @@ def sample_closed(
             if draw < probability
         )
 
-        if goal in reachable_cells(closed, grid_size):
+        if goal in reachable_cells(closed, grid_size, start):
             return closed, False
 
     return frozenset(), True

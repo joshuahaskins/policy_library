@@ -1,0 +1,6 @@
+algorithm: ddpg
+# Stable Baselines3's DDPG is TD3 with one critic, no policy delay and no
+# target smoothing; only exploration noise is configurable.
+action_noise:
+  type: normal          # normal | ornstein_uhlenbeck | none
+  sigma: 0.1

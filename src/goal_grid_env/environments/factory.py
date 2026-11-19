@@ -11,6 +11,7 @@ from dataclasses import replace
 from .configs import apply_embodiment_config
 from .goal_grid import make_goal_grid_environment
 from .configs import load_course_config
+from .configs import load_mixture_layouts
 from .configs import validate_goal_encoding
 from .configs import validate_goal_set
 from .configs import validate_grid_walls
@@ -162,8 +163,16 @@ def make_environment(
     if shaping_gamma is not None:
         config_overrides["shaping_gamma"] = shaping_gamma
 
+    layouts = load_mixture_layouts(config, embodiment.value)
+
     if config_overrides:
         config = replace(config, **config_overrides)
+        # Overrides apply to every course the environment hosts, so a
+        # mixture cannot end up with mismatched sensors.
+        layouts = tuple(replace(layout, **config_overrides) for layout in layouts)
+
+    if not config.mixture:
+        layouts = (config,)
 
     if environment_backend != "goal_grid":
         raise ValueError(
@@ -176,4 +185,5 @@ def make_environment(
         embodiment=embodiment,
         seed=seed,
         max_episode_steps=max_episode_steps,
+        layouts=layouts,
     )

@@ -1,0 +1,22 @@
+meta: {id: obstacle, version: 1, skill: detour}
+start: {cell: [-1, 0], heading: toward_goal}
+grid:
+  cell_size: 5.0
+  grid_size: 5
+  walls: none
+  obstacles:
+    - {cell: [0, 0], offset: [0.0, 0.0], size: [0.6, 3.0], height: 1.0}
+  fixed_goal: [1, 0]
+sensors:
+  ray_count: 16
+  ray_length: 5.0
+reward:
+  mode: sparse
+  target_velocity: 3.0
+  finish_bonus: 10.0
+termination:
+  fall_height: -0.75
+  max_episode_seconds: 25.0
+simulation:
+  physics_timestep: 0.005
+  control_timestep: 0.025
