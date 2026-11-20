@@ -1,0 +1,60 @@
+# Source: docs/skills.md (S04).
+
+meta:
+  id: S04_corner_right
+  version: 1
+  skill: corner_right
+  description: "ant starts facing +y, passes the wall corner, and turns right toward the goal."
+
+start:
+  cell: [0, 0]
+  heading: 90
+  position_jitter: 0.0
+  heading_jitter: 0.0
+
+grid:
+  cell_size: 5.0
+  grid_size: 5
+  wall_height: 3.0
+  walls: none
+  closed_walls:
+    - [[1, 1], [1, 2]]
+    - [[2, 1], [2, 2]]
+    - [[0, 1], [1, 1]]
+    - [[0, 0], [1, 0]]
+    - [[0, -1], [1, -1]]
+    - [[0, -2], [1, -2]]
+  removed_walls: []
+  openings: []
+  obstacles: []
+  floor_gaps: []
+  route_waypoints: false
+  goal_radius: 0.5
+  hold_steps: 5
+  goal_encoding: egocentric
+  shaping_weight: 0.0
+  shaping_gamma: 0.99
+  fixed_goal: [2, 2]
+  waypoints: []
+
+sensors:
+  ray_count: 16
+  ray_length: 5.0
+  down_ray_count: 8
+  down_ray_radii: [1.0, 1.5]
+  down_ray_length: 2.0
+  frame: body
+
+
+reward:
+  mode: dense
+  target_velocity: 3.0
+  finish_bonus: 10.0
+
+termination:
+  fall_height: -0.75
+  max_episode_seconds: 25.0
+
+simulation:
+  physics_timestep: 0.005
+  control_timestep: 0.025
