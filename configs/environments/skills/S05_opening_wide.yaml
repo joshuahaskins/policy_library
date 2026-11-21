@@ -1,0 +1,60 @@
+# Source: docs/skills.md (S05).
+
+meta:
+  id: S05_opening_wide
+  version: 1
+  skill: opening_wide
+  description: "ant reaches the goal through a centered, 3.0 m wide opening."
+
+start:
+  cell: [0, 0]
+  heading: toward_goal
+  position_jitter: 0.0
+  heading_jitter: 0.0
+
+grid:
+  cell_size: 5.0
+  grid_size: 5
+  wall_height: 3.0
+  walls: none
+  closed_walls:
+    - [[-2, 1], [-2, 2]]
+    - [[-1, 1], [-1, 2]]
+    - [[1, 1], [1, 2]]
+    - [[2, 1], [2, 2]]
+  removed_walls: []
+  openings:
+    - segment: [[0, 1], [0, 2]]
+      width: 3.0
+      offset: 0.0
+  obstacles: []
+  floor_gaps: []
+  route_waypoints: false
+  goal_radius: 0.5
+  hold_steps: 5
+  goal_encoding: egocentric
+  shaping_weight: 0.0
+  shaping_gamma: 0.99
+  fixed_goal: [0, 2]
+  waypoints: []
+
+sensors:
+  ray_count: 16
+  ray_length: 5.0
+  down_ray_count: 8
+  down_ray_radii: [1.0, 1.5]
+  down_ray_length: 2.0
+  frame: body
+
+reward:
+  mode: dense
+  target_velocity: 3.0
+  finish_bonus: 10.0
+
+termination:
+  fall_height: -0.75
+  max_episode_seconds: 25.0
+
+simulation:
+  physics_timestep: 0.005
+  control_timestep: 0.025
