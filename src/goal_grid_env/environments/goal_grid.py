@@ -1466,7 +1466,49 @@ class GoalGridTask(MetricRunThroughCorridor):
         return metrics
 
 
+def add_tracking_cameras(walker, wall_height: float):
+    """Two video cameras that follow the walker from above the walls.
+
+    The walker's own cameras sit low and are hidden by the walls of any
+    corridor course. These ride above wall height and use MuJoCo's
+    ``trackcom`` mode: they follow the walker's position but keep a fixed
+    orientation, so the picture does not rock with every step. "Behind" is
+    the arena's -y, not the walker's back.
+
+    - ``walker/track_top``: straight down, a zoomed-in overhead view.
+    - ``walker/track_high``: above and behind, tilted ~55 degrees down, so the
+      legs and gait are visible in 3D.
+    """
+    bodies = walker.mjcf_model.worldbody.body
+    root = bodies[0] if bodies else walker.mjcf_model.worldbody
+    height = max(float(wall_height), 3.0)
+    root.add(
+        "camera",
+        name="track_top",
+        mode="trackcom",
+        pos=[0.0, 0.0, height + 6.0],
+        xyaxes=[1, 0, 0, 0, 1, 0],
+        fovy=60,
+    )
+    root.add(
+        "camera",
+        name="track_high",
+        mode="trackcom",
+        pos=[0.0, -5.5, height + 5.0],
+        xyaxes=[1, 0, 0, 0, 0.82, 0.57],
+        fovy=60,
+    )
+
+    return walker
+
+
 def make_goal_grid_walker(embodiment, config):
+    walker = _make_walker(embodiment, config)
+
+    return add_tracking_cameras(walker, getattr(config, "wall_height", 3.0))
+
+
+def _make_walker(embodiment, config):
     embodiment_value = getattr(embodiment, "value", embodiment)
 
     match embodiment_value:

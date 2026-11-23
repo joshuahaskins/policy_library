@@ -19,10 +19,11 @@ train_freq: 1
 gradient_steps: 1
 
 # --- networks ----------------------------------------------------------
-# Same actor and critic sizes for every algorithm.
+# Same actor and critic sizes for every algorithm. 128x128: 256x256 was
+# found to overparameterize this environment in the earlier grid work.
 net_arch:
-  pi: [256, 256]
-  qf: [256, 256]
+  pi: [128, 128]
+  qf: [128, 128]
 activation: relu        # relu | tanh | elu
 
 # --- evaluation and checkpoints ----------------------------------------
@@ -36,11 +37,14 @@ checkpoint_every_steps: 50000
 # Rendering only happens on recorded episodes. Files go to
 # <run>/videos/{train,eval}/ and, with W&B on, to the run's media panel.
 video:
-  train_every_episodes: 250   # record one training episode in every N; 0 = never
+  train_every_episodes: 100   # record one training episode in every N; 0 = never
   eval_every: 4               # record at every Nth periodic evaluation; 0 = never
   eval_episodes: 1            # episodes recorded at each of those evaluations
   final_episodes: 3           # episodes recorded with the final policy
-  cameras: [grid_overhead, walker/float_far]   # side by side in each frame
+  # Side by side in each frame. Others: walker/track_top (zoomed top-down),
+  # walker/floating, walker/float_far, walker/sideon, walker/egocentric
+  # (the last four sit low and are often hidden by walls).
+  cameras: [grid_overhead, walker/track_high]
   width: 480                  # per camera
   height: 360
   fps: 20                     # of simulated time (40 Hz control: every 2nd step)

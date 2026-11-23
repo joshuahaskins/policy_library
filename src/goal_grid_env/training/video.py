@@ -19,7 +19,7 @@ from typing import Any
 import gymnasium as gym
 import numpy as np
 
-DEFAULT_CAMERAS = ("grid_overhead", "walker/float_far")
+DEFAULT_CAMERAS = ("grid_overhead", "walker/track_high")
 
 
 def _font():

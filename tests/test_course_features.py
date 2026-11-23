@@ -573,3 +573,23 @@ def test_every_course_in_the_repo_loads():
 
     for path in sorted(root.rglob("*.yaml")):
         load_course_config(str(path))
+
+
+def test_tracking_cameras_follow_the_ant_above_the_walls():
+    env = make("corridor")
+    env.reset()
+    physics = env.physics
+    names = [physics.model.id2name(i, "camera") for i in range(physics.model.ncam)]
+
+    assert "walker/track_top" in names and "walker/track_high" in names
+
+    teleport(env, 3.0, 1.0)
+    physics.forward()
+    top = physics.named.data.cam_xpos["walker/track_top"]
+    high = physics.named.data.cam_xpos["walker/track_high"]
+
+    # Above the 3 m walls, centred on / behind the ant wherever it goes.
+    assert top[2] > 3.0 and high[2] > 3.0
+    assert top[0] == pytest.approx(3.0, abs=0.5) and top[1] == pytest.approx(1.0, abs=0.5)
+    assert high[1] < top[1] - 4.0
+    assert physics.render(height=48, width=64, camera_id="walker/track_high").shape == (48, 64, 3)

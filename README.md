@@ -159,7 +159,8 @@ python scripts/launch.py status                          # completed runs per ta
 The `video` block in `configs/algorithms/shared.yaml` sets how often episodes are filmed:
 one training episode in every `train_every_episodes`, the first `eval_episodes` episodes of
 every `eval_every`-th evaluation, and `final_episodes` with the final policy. Each frame
-shows the overhead view and a camera following the ant, under a caption with the course,
+shows the whole-arena overhead view and `walker/track_high`, a camera that follows
+the ant from above wall height (`walker/track_top` is a zoomed top-down alternative), under a caption with the course,
 episode, step and outcome. Files go to `<run>/videos/{train,eval}/` and, with W&B on, to the
 run's media panel. Change it per batch with e.g. `--set video.train_every_episodes=100`, or
 film a finished run with `scripts/evaluate.py <run> --video-episodes 5`. On a headless
