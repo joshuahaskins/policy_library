@@ -601,6 +601,7 @@ class GoalGridTask(MetricRunThroughCorridor):
         self._waypoint_event = False
         self._fell_in_gap = False
         self._sensor_yaw = 0.0
+        self._travel_heading = 0.0
 
     # -- mixture ---------------------------------------------------------
 
@@ -736,6 +737,8 @@ class GoalGridTask(MetricRunThroughCorridor):
             self._episode_start = (float(start_xy[0]), float(start_xy[1]), yaw)
 
         self._arena.set_episode_route(start_xy, self._goal_cell)
+        travel = self._arena.final_position - np.asarray(start_xy, dtype=np.float64)[:2]
+        self._travel_heading = float(np.arctan2(travel[1], travel[0]))
 
         super().initialize_episode(physics, random_state)
 
@@ -1059,8 +1062,37 @@ class GoalGridTask(MetricRunThroughCorridor):
         )
         self._steer_cell = path[1] if path and len(path) > 1 else target
 
+    def _target_heading(self):
+        """The heading the facing rule asks for, in radians, or None."""
+        facing = self._config.facing
+
+        if facing is None:
+            return None
+
+        if facing == "travel":
+            return self._travel_heading
+
+        return float(np.deg2rad(float(facing)))
+
+    def heading_error(self, physics) -> float | None:
+        """Smallest angle (degrees) between the walker's heading and the
+        facing target; None when the course has no facing rule."""
+        target = self._target_heading()
+
+        if target is None:
+            return None
+
+        difference = self._walker_yaw(physics) - target
+
+        return float(abs(np.rad2deg((difference + np.pi) % (2.0 * np.pi) - np.pi)))
+
     def _check_success(self, physics, position) -> bool:
-        """Waypoints in order, then the goal, held for ``hold_steps`` steps."""
+        """Waypoints in order, then the goal, held for ``hold_steps`` steps.
+
+        With a facing rule, a step only counts towards the hold when the
+        walker also faces within ``facing_tolerance`` of the target heading:
+        arriving backwards, or sideways, is not arriving.
+        """
         if not self._arena.is_at_target_position(position[:2]):
             self._hold_count = 0
 
@@ -1077,6 +1109,13 @@ class GoalGridTask(MetricRunThroughCorridor):
             )
             self._route_key = None
             self._update_steer(position[:2])
+
+            return False
+
+        error = self.heading_error(physics)
+
+        if error is not None and error > float(self._config.facing_tolerance):
+            self._hold_count = 0
 
             return False
 
@@ -1420,6 +1459,7 @@ class GoalGridTask(MetricRunThroughCorridor):
                 "waypoints_reached": int(self._waypoints_reached),
                 "waypoint_count": int(len(self._targets)),
                 "hold_steps_done": int(self._hold_count),
+                "heading_error": self.heading_error(physics),
             }
         )
 

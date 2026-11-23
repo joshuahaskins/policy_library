@@ -46,6 +46,8 @@ GRID_KEYS = frozenset(
         "hold_steps",
         "waypoints",
         "route_waypoints",
+        "facing",
+        "facing_tolerance",
     }
 )
 START_KEYS = frozenset({"cell", "heading", "position_jitter", "heading_jitter"})
@@ -279,6 +281,26 @@ def parse_grid_extras(grid: dict[str, Any], grid_size: int, cell_size: float) ->
         parse_cell(v, grid_size, "waypoint") for v in _list(grid.get("waypoints"), "waypoints")
     )
     fields["route_waypoints"] = bool(grid.get("route_waypoints", False))
+
+    # Facing rule: success also needs the walker's heading within
+    # facing_tolerance of a target heading -- "travel" (start to goal, fixed
+    # per episode) or a number in degrees.
+    facing = grid.get("facing")
+
+    if facing in (None, "", "none"):
+        fields["facing"] = None
+    elif isinstance(facing, str):
+        if facing != "travel":
+            raise ValueError("grid.facing must be 'travel', a number of degrees, or left out.")
+
+        fields["facing"] = "travel"
+    else:
+        fields["facing"] = float(facing)
+
+    fields["facing_tolerance"] = float(grid.get("facing_tolerance", 30.0))
+
+    if not 0.0 < fields["facing_tolerance"] <= 180.0:
+        raise ValueError("grid.facing_tolerance must be in (0, 180] degrees.")
 
     if fields["waypoints"] and fields["goal_offsets"] is not None:
         raise ValueError("Use waypoints or goal_offsets, not both.")

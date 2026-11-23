@@ -9,8 +9,8 @@ meta:
 start:
   cell: [0, -1]
   heading: away_from_goal
-  position_jitter: 0.0
-  heading_jitter: 0.0
+  position_jitter: 0.5
+  heading_jitter: 15.0
 
 grid:
   cell_size: 5.0
@@ -37,6 +37,8 @@ grid:
   # TODO: Require final heading +y (90 degrees) while inside goal_radius
   # throughout all hold_steps, so backward-only arrival does not count.
   hold_steps: 5
+  facing: travel            # must end facing from start towards goal (+y)
+  facing_tolerance: 30.0
   goal_encoding: egocentric
   shaping_weight: 0.0
   shaping_gamma: 0.99

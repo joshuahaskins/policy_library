@@ -49,6 +49,8 @@ grid:
   route_waypoints: false     # goal vector points at the next cell of the shortest route
   goal_radius: 1.0
   hold_steps: 0              # steps inside goal_radius needed for success (0 = on arrival)
+  # facing: travel           # success also needs the ant to face this way: travel (start to goal) or degrees
+  # facing_tolerance: 30     # +/- degrees allowed; only steps that also face right count towards hold_steps
   goal_encoding: egocentric  # egocentric | absolute
   shaping_weight: 0.0        # potential-based shaping on top of the reward
   shaping_gamma: 0.99

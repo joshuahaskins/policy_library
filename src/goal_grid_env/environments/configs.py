@@ -291,6 +291,9 @@ class CourseConfig:
     # goals
     goal_offsets: tuple[tuple[int, int], ...] | None = None
     hold_steps: int = 0
+    # None = position only; "travel" = face from start towards goal; or degrees
+    facing: str | float | None = None
+    facing_tolerance: float = 30.0
     waypoints: tuple[tuple[int, int], ...] = ()
     route_waypoints: bool = False
     # generalist mixture: ((course file, weight), ...)

@@ -4,13 +4,13 @@ meta:
   id: S01_straight_open
   version: 1
   skill: straight_open
-  description: "ant moves toward a goal on open floor. Reuse grid_open."
+  description: "ant walks to a goal ahead, ahead-diagonal or to the side (0, +/-45, +/-90 degrees from its heading) on open floor."
 
 start:
   cell: [0, 0]
-  heading: toward_goal
-  position_jitter: 0.0
-  heading_jitter: 0.0
+  heading: 90                # fixed; the goal offsets set the bearing
+  position_jitter: 0.5
+  heading_jitter: 15.0
 
 grid:
   cell_size: 5.0
@@ -28,7 +28,8 @@ grid:
   goal_encoding: egocentric
   shaping_weight: 0.0
   shaping_gamma: 0.99
-  goal_offsets: [[2, 0], [0, 2], [-2, 0], [0, -2]]
+  # Front half only: ahead, ahead-right, ahead-left, right, left. Behind is S11.
+  goal_offsets: [[0, 2], [2, 2], [-2, 2], [2, 0], [-2, 0]]
   waypoints: []
 
 sensors:

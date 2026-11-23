@@ -9,8 +9,8 @@ meta:
 start:
   cell: [0, -1]
   heading: toward_goal
-  position_jitter: 0.0
-  heading_jitter: 0.0
+  position_jitter: 0.5
+  heading_jitter: 15.0
 
 grid:
   cell_size: 5.0

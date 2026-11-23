@@ -33,6 +33,7 @@ EPISODE_KEYS = (
     "start_j",
     "waypoints_reached",
     "waypoint_count",
+    "heading_error",
     "episode_seconds",
 )
 

@@ -493,3 +493,83 @@ def test_world_frame_is_still_available(tmp_path):
 
     # World frame: ray 0 still points +x, down the open corridor.
     assert obs[0] == pytest.approx(1.0)
+
+
+# --- facing rule ----------------------------------------------------------------
+
+
+def _facing_course(tmp_path, tolerance=30):
+    return write_variant(
+        tmp_path,
+        "hold",
+        "  hold_steps: 20",
+        f"  hold_steps: 5\n  facing: travel\n  facing_tolerance: {tolerance}",
+        name="facing",
+    )
+
+
+def face(env, x, y, yaw_deg):
+    yaw = np.deg2rad(yaw_deg)
+    task = env._locomotion_task
+    task._walker.set_pose(env.physics, position=[x, y, 0.02], quaternion=[np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)])
+    env.physics.forward()
+
+
+def test_facing_fields_parse(tmp_path):
+    config = load_course_config(_facing_course(tmp_path, 45))
+
+    assert (config.facing, config.facing_tolerance) == ("travel", 45.0)
+
+    with pytest.raises(ValueError, match="facing"):
+        load_course_config(write_variant(tmp_path, "hold", "  hold_steps: 20", "  facing: backwards", name="bad"))
+
+    with pytest.raises(ValueError, match="facing_tolerance"):
+        load_course_config(_facing_course(tmp_path, 0))
+
+
+def test_arriving_backwards_does_not_count(tmp_path):
+    env = make_environment(difficulty=_facing_course(tmp_path), embodiment="ant", seed=0)
+    env.reset()
+    task = env._locomotion_task
+
+    # Goal is +x of the start, so travel heading is 0 degrees. Sit on the goal
+    # facing the wrong way.
+    face(env, 5.0, 0.0, 180)
+    timestep = step_zero(env, 20)
+
+    assert not timestep.last()
+    assert not task._success
+    assert task.heading_error(env.physics) > 150
+
+    face(env, 5.0, 0.0, 10)
+    timestep = step_zero(env, 20)
+
+    assert timestep.last() and task._success
+    assert task.get_metrics(env.physics)["heading_error"] < 30
+
+
+def test_numeric_facing_target(tmp_path):
+    path = write_variant(tmp_path, "hold", "  hold_steps: 20", "  hold_steps: 3\n  facing: 90", name="north")
+    env = make_environment(difficulty=path, embodiment="ant", seed=0)
+    env.reset()
+    task = env._locomotion_task
+
+    face(env, 5.0, 0.0, 0)
+    assert not step_zero(env, 10).last()
+
+    face(env, 5.0, 0.0, 90)
+    assert step_zero(env, 10).last() and task._success
+
+
+def test_no_facing_rule_reports_no_heading_error():
+    env = make("hold")
+    env.reset()
+
+    assert env._locomotion_task.get_metrics(env.physics)["heading_error"] is None
+
+
+def test_every_course_in_the_repo_loads():
+    root = Path(__file__).resolve().parents[1] / "configs" / "environments"
+
+    for path in sorted(root.rglob("*.yaml")):
+        load_course_config(str(path))
