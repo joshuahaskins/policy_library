@@ -32,6 +32,20 @@ eval:
   seed: 10000           # episode k uses seed + k, the same for every run
 checkpoint_every_steps: 50000
 
+# --- simulated video ---------------------------------------------------
+# Rendering only happens on recorded episodes. Files go to
+# <run>/videos/{train,eval}/ and, with W&B on, to the run's media panel.
+video:
+  train_every_episodes: 250   # record one training episode in every N; 0 = never
+  eval_every: 4               # record at every Nth periodic evaluation; 0 = never
+  eval_episodes: 1            # episodes recorded at each of those evaluations
+  final_episodes: 3           # episodes recorded with the final policy
+  cameras: [grid_overhead, walker/float_far]   # side by side in each frame
+  width: 480                  # per camera
+  height: 360
+  fps: 20                     # of simulated time (40 Hz control: every 2nd step)
+  lidar: false                # draw the lidar rays on the overhead view
+
 # "Episodes to target success": first training episode at which the success
 # rate over the last `window` episodes reaches `rate`.
 target_success:

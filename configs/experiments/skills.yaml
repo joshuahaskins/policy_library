@@ -1,0 +1,39 @@
+# Base-skill training: every skill course x algorithm x seed.
+#
+#   python scripts/launch.py run S03_corner_left --algorithm sac --seed 0
+#   python scripts/launch.py suite --algorithm sac --gpus 0,1 --runs-per-gpu 3
+#   python scripts/launch.py suite --algorithm all --gpus 0,1,2,3 --runs-per-gpu 2
+#
+# Everything about a run that is not in a course or algorithm file lives
+# here, so a whole phase is reproducible from this one file.
+
+name: skills
+phase: skills                # runs/<phase>/<algorithm>/<task>/seed_<n>/
+embodiment: ant
+algorithms: [sac, td3, ddpg] # what --algorithm all expands to
+seeds: [0, 1, 2]
+
+wandb:
+  project: skill-library
+  entity: null               # your W&B user or team; null = your default entity
+  mode: online               # online | offline (server without internet; `wandb sync` later) | disabled
+
+# Default budget per run (environment steps); a task may override it.
+total_timesteps: 500000
+
+# Extra algorithm-config overrides applied to every run, as for train.py --set.
+set: []
+#  - video.train_every_episodes=100
+
+tasks:
+  - {task: S01_straight_open, env: skills/S01_straight_open}
+  - {task: S02_straight_corridor, env: skills/S02_straight_corridor}
+  - {task: S03_corner_left, env: skills/S03_corner_left}
+  - {task: S04_corner_right, env: skills/S04_corner_right}
+  - {task: S05_opening_wide, env: skills/S05_opening_wide}
+  - {task: S06_opening_narrow, env: skills/S06_opening_narrow}
+  - {task: S07_detour_obstacle, env: skills/S07_detour_obstacle}
+  - {task: S08_diagonal_room, env: skills/S08_diagonal_room}
+  - {task: S09_arrive_hold, env: skills/S09_arrive_hold}
+  - {task: S10_floor_gap, env: skills/S10_floor_gap}
+  - {task: S11_turn_around, env: skills/S11_turn_around}

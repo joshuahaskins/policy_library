@@ -42,6 +42,7 @@ TRAINER_KEYS = (
     "eval",
     "checkpoint_every_steps",
     "target_success",
+    "video",
 )
 
 SHARED_KEYS = frozenset(SB3_SHARED_KEYS + TRAINER_KEYS)
@@ -205,6 +206,22 @@ def _validate(config: dict[str, Any]) -> None:
             raise ValueError(
                 f"action_noise.type must be one of {ACTION_NOISE_TYPES}."
             )
+
+    video = config.get("video")
+
+    if video is not None:
+        allowed = {
+            "train_every_episodes", "eval_every", "eval_episodes", "final_episodes",
+            "cameras", "width", "height", "fps", "lidar",
+        }
+        unknown = set(video) - allowed
+
+        if unknown:
+            raise ValueError(f"Unknown video keys: {sorted(unknown)}. Allowed: {sorted(allowed)}.")
+
+        for key in ("train_every_episodes", "eval_every", "eval_episodes", "final_episodes"):
+            if int(video.get(key, 0)) < 0:
+                raise ValueError(f"video.{key} must be zero or more.")
 
     net_arch = config.get("net_arch", {})
 

@@ -17,8 +17,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-train = ["stable-baselines3>=2.3", "torch", "wandb>=0.15"]
-test = ["pytest", "stable-baselines3>=2.3", "torch"]
+train = ["stable-baselines3>=2.3", "torch", "wandb>=0.15", "imageio[ffmpeg]", "pillow"]
+test = ["pytest", "stable-baselines3>=2.3", "torch", "imageio[ffmpeg]", "pillow"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

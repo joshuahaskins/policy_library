@@ -26,6 +26,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--seed", type=int, default=None, help="First episode seed. Default: the run's eval seed.")
     parser.add_argument("--stochastic", action="store_true", help="Sample actions instead of using the mean.")
     parser.add_argument("--device", default="auto")
+    parser.add_argument("--video-episodes", type=int, default=0, help="Film the first N episodes to <eval dir>/videos/.")
+    parser.add_argument("--video-lidar", action="store_true", help="Draw the lidar rays on the overhead view.")
 
     return parser
 
@@ -60,6 +62,24 @@ def evaluate(args: argparse.Namespace) -> Path:
     model = model_class(metadata["algorithm"]).load(path, device=args.device)
     env = make_gym_environment(difficulty=env_name, embodiment=metadata["embodiment"], seed=seed)
 
+    out_dir = run_dir / "eval" / timestamp()
+    suffix = 1
+    base = out_dir
+
+    while out_dir.exists():
+        out_dir = base.with_name(f"{base.name}_{suffix}")
+        suffix += 1
+
+    out_dir.mkdir(parents=True)
+
+    if args.video_episodes > 0:
+        from .video import recorder_from_config
+
+        video = dict(metadata["algorithm_config"].get("video") or {})
+        video["lidar"] = args.video_lidar or video.get("lidar", False)
+        env = recorder_from_config(env, out_dir / "videos", Path(env_name).stem, video)
+        env.arm(min(args.video_episodes, args.episodes))
+
     try:
         episodes = run_episodes(
             model,
@@ -71,15 +91,6 @@ def evaluate(args: argparse.Namespace) -> Path:
     finally:
         env.close()
 
-    out_dir = run_dir / "eval" / timestamp()
-    suffix = 1
-    base = out_dir
-
-    while out_dir.exists():
-        out_dir = base.with_name(f"{base.name}_{suffix}")
-        suffix += 1
-
-    out_dir.mkdir(parents=True)
     summary = summarize(episodes)
     write_episode_csv(out_dir / "evaluation_episodes.csv", episodes)
     write_json(

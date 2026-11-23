@@ -126,6 +126,45 @@ runs/index.csv         one row per finished run
 Evaluation episode *k* always uses seed `eval.seed + k`, so every algorithm and
 method faces the same starts and goals.
 
+## Running experiments
+
+`configs/experiments/skills.yaml` lists every skill course, the algorithms, the seeds,
+the step budget and the W&B project (`skill-library`). `scripts/launch.py` turns it into
+runs, each a separate `scripts/train.py` process:
+
+```bash
+python scripts/launch.py wandb-setup                     # check login, create the project
+python scripts/launch.py run S03_corner_left --algorithm sac --seed 0 --gpu 0
+python scripts/launch.py suite --algorithm sac --gpus 0,1 --runs-per-gpu 3
+python scripts/launch.py suite --algorithm all --gpus 0,1,2,3 --runs-per-gpu 2
+python scripts/launch.py status                          # completed runs per task/algorithm
+```
+
+- `suite` keeps `--runs-per-gpu` runs on each listed GPU (`--gpus cpu` for none) and starts
+  the next as a slot frees. The queue is seed-major: one seed of every task and algorithm
+  finishes before the next seed starts.
+- Runs `runs/index.csv` lists as completed are skipped, so the same command resumes an
+  interrupted batch. `--rerun-completed` forces them.
+- `--tasks`, `--seeds` narrow a batch; `--set key=value` adds an algorithm override;
+  `--dry-run` prints the plan. Each run's output goes to `runs/_launch/<time>_.../<run>.log`,
+  and `launch.json` beside it tracks every job.
+- Ctrl-C asks every running job to save and stop (their summary says `interrupted`, and the
+  next `suite` reruns them); a second Ctrl-C kills them.
+- No internet on the GPU server: set `wandb.mode: offline` in the experiment file (or
+  `--wandb-mode offline`), then `wandb sync runs/skills/**/wandb/offline-run-*` from a
+  machine that has it.
+
+### Video
+
+The `video` block in `configs/algorithms/shared.yaml` sets how often episodes are filmed:
+one training episode in every `train_every_episodes`, the first `eval_episodes` episodes of
+every `eval_every`-th evaluation, and `final_episodes` with the final policy. Each frame
+shows the overhead view and a camera following the ant, under a caption with the course,
+episode, step and outcome. Files go to `<run>/videos/{train,eval}/` and, with W&B on, to the
+run's media panel. Change it per batch with e.g. `--set video.train_every_episodes=100`, or
+film a finished run with `scripts/evaluate.py <run> --video-episodes 5`. On a headless
+server rendering needs `MUJOCO_GL=egl` (the launcher sets it).
+
 ## Tests
 
 ```bash

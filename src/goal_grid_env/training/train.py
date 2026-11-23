@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import json
+import os
 import shutil
 import time
 from datetime import datetime
@@ -93,6 +95,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--device", default="auto")
     parser.add_argument("--wandb-project", default=None, help="Log to Weights & Biases when set.")
     parser.add_argument("--wandb-entity", default=None)
+    parser.add_argument(
+        "--wandb-mode",
+        default=None,
+        choices=("online", "offline", "disabled"),
+        help="offline writes the run locally for a later `wandb sync` (for servers without internet). Default: $WANDB_MODE or online.",
+    )
+    parser.add_argument("--wandb-group", default=None, help="Override the W&B group. Default: <phase>/<task>.")
     parser.add_argument("--verbose", type=int, default=0)
 
     return parser
@@ -124,7 +133,8 @@ def train(args: argparse.Namespace) -> Path:
 
     from goal_grid_env.environments.gymnasium import make_gym_environment
 
-    from .callbacks import EpisodeLogger, PeriodicEvaluation
+    from .callbacks import EpisodeLogger, PeriodicEvaluation, RecorderClock
+    from .video import recorder_from_config
 
     base = algorithms.load_algorithm_config(args.algorithm, args.algorithm_config_dir)
     overrides = _merge_nested(base, parse_overrides(args.overrides))
@@ -182,17 +192,46 @@ def train(args: argparse.Namespace) -> Path:
         wandb_run = wandb.init(
             project=args.wandb_project,
             entity=args.wandb_entity,
-            group=f"{args.phase}/{task}",
+            group=args.wandb_group or f"{args.phase}/{task}",
             job_type=args.method,
             name=f"{args.algorithm}_{task}_seed{args.seed}_{run_dir.name}",
             tags=[args.algorithm, args.phase, task, args.method],
             config=metadata,
             dir=str(run_dir),
+            mode=args.wandb_mode,
         )
+        metadata["wandb"] = {
+            "project": args.wandb_project,
+            "entity": wandb_run.entity if wandb_run else args.wandb_entity,
+            "id": wandb_run.id if wandb_run else None,
+            "url": getattr(wandb_run, "url", None),
+            "mode": args.wandb_mode or os.environ.get("WANDB_MODE", "online"),
+        }
+        write_json(run_dir / "metadata.json", metadata)
 
+    video = config.get("video") or {}
     env = make_gym_environment(difficulty=args.env, embodiment=args.embodiment, seed=args.seed)
+    train_recorder = None
+
+    if int(video.get("train_every_episodes", 0)) > 0:
+        train_recorder = recorder_from_config(
+            env,
+            run_dir / "videos" / "train",
+            "train",
+            video,
+            every_episodes=int(video["train_every_episodes"]),
+            wandb_key="video/train",
+        )
+        env = train_recorder
+
     eval_settings = config["eval"]
     eval_env = make_gym_environment(difficulty=args.env, embodiment=args.embodiment, seed=int(eval_settings["seed"]))
+    eval_recorder = None
+
+    if int(video.get("eval_every", 0)) > 0 or int(video.get("final_episodes", 0)) > 0:
+        eval_recorder = recorder_from_config(eval_env, run_dir / "videos" / "eval", "eval", video, wandb_key="video/eval")
+        eval_env = eval_recorder
+
     model = algorithms.build_model(config, env, seed=args.seed, device=args.device, verbose=args.verbose)
 
     target = config["target_success"]
@@ -203,8 +242,14 @@ def train(args: argparse.Namespace) -> Path:
         every_steps=int(eval_settings["every_steps"]),
         episodes=int(eval_settings["episodes"]),
         seed=int(eval_settings["seed"]),
+        recorder=eval_recorder,
+        video_every=int(video.get("eval_every", 0)),
+        video_episodes=int(video.get("eval_episodes", 0)),
     )
     callbacks = [logger, evaluator]
+
+    if train_recorder is not None:
+        callbacks.append(RecorderClock(train_recorder))
 
     if int(config["checkpoint_every_steps"]) > 0:
         callbacks.append(
@@ -226,14 +271,18 @@ def train(args: argparse.Namespace) -> Path:
     finally:
         model.save(run_dir / "checkpoints" / "final.zip")
 
-        # Always end on an evaluation of the final policy.
+        # Always end on an evaluation of the final policy, filmed.
+        final_videos = int(video.get("final_episodes", 0))
+        evaluator.num_timesteps = model.num_timesteps
+
         if (
             status == "completed"
             and int(eval_settings["every_steps"]) > 0
             and evaluator.last_timesteps != model.num_timesteps
         ):
-            evaluator.num_timesteps = model.num_timesteps
-            evaluator.evaluate()
+            evaluator.evaluate(record=final_videos, tag="final")
+        elif status == "completed" and final_videos > 0:
+            evaluator.record_only(final_videos, tag="final")
 
         logger._on_training_end()
         evaluator._on_training_end()
@@ -249,6 +298,7 @@ def train(args: argparse.Namespace) -> Path:
             "final_eval_success": evaluator.last_success,
             "wall_clock_seconds": round(wall, 1),
             "finished_at": datetime.now().isoformat(timespec="seconds"),
+            "videos": len(list((run_dir / "videos").rglob("*.mp4"))) if (run_dir / "videos").exists() else 0,
         }
         write_json(run_dir / "summary.json", summary)
         append_index(
@@ -282,5 +332,14 @@ def main(argv: list[str] | None = None) -> Path:
     args.argv = argv
     run_dir = train(args)
     print(run_dir)
+
+    try:
+        status = json.loads((Path(run_dir) / "summary.json").read_text(encoding="utf-8"))["status"]
+    except (OSError, KeyError, ValueError):
+        status = "completed"
+
+    if status == "interrupted":
+        # Non-zero, so a launcher does not count a stopped run as finished.
+        raise SystemExit(130)
 
     return run_dir

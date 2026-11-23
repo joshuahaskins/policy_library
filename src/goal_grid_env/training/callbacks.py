@@ -150,8 +150,26 @@ class EpisodeLogger(BaseCallback):
         return float(np.mean(self.successes[-self.window:]))
 
 
+class RecorderClock(BaseCallback):
+    """Keeps a training-env video recorder told the current step count."""
+
+    def __init__(self, recorder):
+        super().__init__()
+        self.recorder = recorder
+
+    def _on_step(self) -> bool:
+        self.recorder.set_timesteps(self.num_timesteps)
+
+        return True
+
+
 class PeriodicEvaluation(BaseCallback):
-    """Deterministic evaluation on fixed seeds every `every_steps` steps."""
+    """Deterministic evaluation on fixed seeds every `every_steps` steps.
+
+    With a recorder (a VideoRecorder around the eval env), every
+    ``video_every``-th evaluation also films its first ``video_episodes``
+    episodes.
+    """
 
     def __init__(
         self,
@@ -161,8 +179,15 @@ class PeriodicEvaluation(BaseCallback):
         every_steps: int,
         episodes: int,
         seed: int,
+        recorder=None,
+        video_every: int = 0,
+        video_episodes: int = 0,
     ):
         super().__init__()
+        self.recorder = recorder
+        self.video_every = int(video_every)
+        self.video_episodes = int(video_episodes)
+        self.evaluations = 0
         self.eval_env = eval_env
         self.path = Path(path)
         self.every_steps = int(every_steps)
@@ -185,7 +210,20 @@ class PeriodicEvaluation(BaseCallback):
 
         return True
 
-    def evaluate(self) -> dict[str, Any]:
+    def _arm(self, count: int, tag: str) -> None:
+        if self.recorder is not None and count > 0:
+            self.recorder.set_timesteps(self.num_timesteps)
+            self.recorder.arm(count, tag)
+
+    def evaluate(self, record: int | None = None, tag: str = "eval") -> dict[str, Any]:
+        """One evaluation. ``record`` overrides how many episodes to film."""
+        self.evaluations += 1
+
+        if record is None:
+            due = self.video_every > 0 and self.evaluations % self.video_every == 0
+            record = self.video_episodes if due else 0
+
+        self._arm(min(int(record), self.episodes), tag)
         episodes = run_episodes(
             self.model,
             self.eval_env,
@@ -219,6 +257,14 @@ class PeriodicEvaluation(BaseCallback):
         )
 
         return row
+
+    def record_only(self, count: int, tag: str = "final") -> None:
+        """Film ``count`` evaluation episodes without logging another row."""
+        if self.recorder is None or count <= 0:
+            return
+
+        self._arm(count, tag)
+        run_episodes(self.model, self.eval_env, episodes=count, seed=self.seed)
 
     def _on_training_end(self) -> None:
         if self._csv is not None:
