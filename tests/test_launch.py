@@ -53,10 +53,25 @@ def experiment_file(tmp_path, *, tasks, seeds=(0, 1), algorithms=("sac", "td3", 
 
 
 def test_repo_experiment_lists_every_skill_course():
-    experiment = launch.load_experiment(launch.DEFAULT_EXPERIMENT)
-    skills = sorted(p.stem for p in (REPO / "configs" / "environments" / "skills").glob("*.yaml"))
+    """One task per skill (its latest version), each pointing at a real course."""
+    from goal_grid_env.environments.configs import load_course_config
 
-    assert sorted(t["task"] for t in experiment["tasks"]) == skills
+    experiment = launch.load_experiment(launch.DEFAULT_EXPERIMENT)
+    skill_dir = REPO / "configs" / "environments" / "skills"
+    skills = sorted({p.stem.split("_")[0] for p in skill_dir.glob("*.yaml")})
+    tasks = experiment["tasks"]
+
+    assert sorted(t["task"].split("_")[0] for t in tasks) == skills
+
+    for task in tasks:
+        config = load_course_config(task["env"])
+        assert config.course_id == task["task"]
+
+        # The latest version of that skill.
+        versions = sorted(skill_dir.glob(f"{task['task'].split('_')[0]}_*.yaml"))
+        latest = max(load_course_config(str(p)).course_version for p in versions)
+        assert config.course_version == latest
+
     assert experiment["wandb"]["project"] == "skill-library"
 
 

@@ -67,10 +67,12 @@ reward:
   mode: dense                # dense | sparse (sparse: +1 at the goal and at each waypoint)
   target_velocity: 3.0       # dense: speed towards the goal that earns full reward
   finish_bonus: 10.0         # dense: added on success
+  # facing_weight: 1.0       # potential-based reward for turning towards grid.facing (needs grid.facing)
 
 termination:
   fall_height: -0.75
   max_episode_seconds: 25.0
+  nonfoot_contact: true      # end the episode when a non-foot body part touches the floor; false lets stumbles play out
 
 simulation:
   physics_timestep: 0.005

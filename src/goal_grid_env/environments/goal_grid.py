@@ -602,6 +602,7 @@ class GoalGridTask(MetricRunThroughCorridor):
         self._fell_in_gap = False
         self._sensor_yaw = 0.0
         self._travel_heading = 0.0
+        self._previous_facing_potential = None
 
     # -- mixture ---------------------------------------------------------
 
@@ -712,6 +713,9 @@ class GoalGridTask(MetricRunThroughCorridor):
         self._config = layout
         self._goal_candidates = self._goal_candidates_by_layout[self._layout_index]
         self._arena.apply_layout(physics, layout)
+        # Per course, so a mixture can hold courses with and without it.
+        self._contact_termination = bool(layout.nonfoot_contact_termination)
+        self._previous_facing_potential = None
 
         self._start_cell = self._sample_start_cell(random_state)
         self._targets = self._sample_targets(random_state, self._start_cell)
@@ -1219,7 +1223,35 @@ class GoalGridTask(MetricRunThroughCorridor):
             if self._success:
                 reward += self._finish_bonus
 
-        return reward + self._shaping_term()
+        return reward + self._shaping_term() + self._facing_term(physics)
+
+    def _facing_term(self, physics) -> float:
+        """Potential-based facing reward: w * (gamma * phi(s') - phi(s)),
+        phi = cos(heading error).
+
+        Paid as the walker turns towards the facing target and taken back as
+        it turns away, so it teaches turning without paying the walker to
+        stand still facing the right way (the potential telescopes, and the
+        optimal policy is unchanged). 0 when the course sets no facing_weight.
+        """
+        weight = float(self._config.facing_weight)
+
+        if weight == 0.0:
+            return 0.0
+
+        error = self.heading_error(physics)
+
+        if error is None:
+            return 0.0
+
+        current = float(np.cos(np.deg2rad(error)))
+        previous = getattr(self, "_previous_facing_potential", None)
+        self._previous_facing_potential = current
+
+        if previous is None:
+            return 0.0
+
+        return weight * (float(self._config.shaping_gamma) * current - previous)
 
     def _goal_velocity_reward(self, physics) -> float:
         """Speed along the direction to the goal, shaped like the corridor's.

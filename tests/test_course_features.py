@@ -593,3 +593,74 @@ def test_tracking_cameras_follow_the_ant_above_the_walls():
     assert top[0] == pytest.approx(3.0, abs=0.5) and top[1] == pytest.approx(1.0, abs=0.5)
     assert high[1] < top[1] - 4.0
     assert physics.render(height=48, width=64, camera_id="walker/track_high").shape == (48, 64, 3)
+
+
+# --- termination and facing reward options ------------------------------------------
+
+
+def test_nonfoot_contact_termination_can_be_turned_off(tmp_path):
+    path = write_variant(tmp_path, "gap", "  fall_height: -0.75", "  fall_height: -0.75\n  nonfoot_contact: false", name="soft")
+    config = load_course_config(path)
+    env = make_environment(difficulty=path, embodiment="ant", seed=0)
+    env.reset()
+    task = env._locomotion_task
+
+    assert config.nonfoot_contact_termination is False
+    assert task._contact_termination is False
+
+    # Dropped upside down onto open floor (the pose offset is rotated with
+    # the body, hence z 1.2 for a torso ~0.6 m up): would end the episode
+    # by default, not here.
+    task._walker.set_pose(env.physics, position=[-3.0, 0.0, 1.2], quaternion=[0, 1, 0, 0])
+    env.physics.forward()
+    assert not step_zero(env, 40).last()
+
+    default = make("gap")
+    default.reset()
+    default._locomotion_task._walker.set_pose(default.physics, position=[-3.0, 0.0, 1.2], quaternion=[0, 1, 0, 0])
+    default.physics.forward()
+    timestep = step_zero(default, 40)
+    assert timestep.last()
+    assert default._locomotion_task.get_metrics(default.physics)["termination_reason"] == "nonfoot_ground_contact"
+
+
+def test_falling_into_the_trench_still_ends_without_contact_termination(tmp_path):
+    path = write_variant(tmp_path, "gap", "width: 0.5", "width: 3.0", name="wide")
+    text = Path(path).read_text().replace("  fall_height: -0.75", "  fall_height: -0.75\n  nonfoot_contact: false")
+    Path(path).write_text(text)
+    env = make_environment(difficulty=path, embodiment="ant", seed=0)
+    env.reset()
+    teleport(env, 0.0, 0.0)
+    timestep = step_zero(env, 200)
+
+    assert timestep.last()
+    assert env._locomotion_task.get_metrics(env.physics)["termination_reason"] == "fell_in_gap"
+
+
+def test_facing_reward_pays_for_turning_towards_the_target(tmp_path):
+    path = write_variant(
+        tmp_path, "hold", "  hold_steps: 20",
+        "  hold_steps: 20\n  facing: 0", name="facing_reward",
+    )
+    Path(path).write_text(Path(path).read_text().replace("  finish_bonus: 10.0", "  finish_bonus: 10.0\n  facing_weight: 2.0"))
+    env = make_environment(difficulty=path, embodiment="ant", seed=0)
+    env.reset()
+    task = env._locomotion_task
+
+    face(env, -3.0, 3.0, 180)
+    step_zero(env)  # sets the first potential
+    face(env, -3.0, 3.0, 90)
+    toward = task._facing_term(env.physics)
+    face(env, -3.0, 3.0, 180)
+    away = task._facing_term(env.physics)
+
+    # cos goes 0 -> -1 -> 0: turning towards pays about +2, away about -2.
+    assert toward == pytest.approx(2.0 * (0.99 * 0.0 - (-1.0)), abs=0.05)
+    assert away == pytest.approx(2.0 * (0.99 * -1.0 - 0.0), abs=0.05)
+
+
+def test_facing_reward_needs_a_facing_target(tmp_path):
+    path = write_variant(tmp_path, "hold", "  finish_bonus: 10.0", "  finish_bonus: 10.0\n  facing_weight: 1.0", name="nofacing")
+
+    with pytest.raises(ValueError, match="facing_weight needs grid.facing"):
+        load_course_config(path)

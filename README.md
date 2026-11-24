@@ -54,7 +54,9 @@ Skill-library courses add a `meta`, a `start` and extra `grid` keys to the files
 above: explicit `closed_walls` / `removed_walls`, `openings` (doorways),
 `obstacles`, `floor_gaps`, `goal_offsets`, `waypoints`, `route_waypoints`,
 `hold_steps` and a facing rule (`facing`, `facing_tolerance`: success only counts
-while the ant faces the given way, e.g. the turn-around skill). [`docs/course_template.yaml`](docs/course_template.yaml) lists every
+while the ant faces the given way, e.g. the turn-around skill; `reward.facing_weight`
+adds a potential-based reward for turning that way). `termination.nonfoot_contact: false`
+stops body-floor contact from ending an episode, for skills that need stumbling room. [`docs/course_template.yaml`](docs/course_template.yaml) lists every
 field with its default; copy it to start a new course. Courses are checked when they
 load: unknown keys, doorways that run off their wall, obstacles or trenches on the
 start or goal, and goals the walls make unreachable are all errors.

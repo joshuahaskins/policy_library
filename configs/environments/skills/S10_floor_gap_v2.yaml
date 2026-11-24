@@ -1,0 +1,72 @@
+# Source: docs/skills.md (S10).
+# v2 of S10_floor_gap (v1 results stay under that name). Change: no early termination on body-floor contact, so a half-fallen ant can recover (touching the trench bottom still ends it); trained 1M steps.
+
+meta:
+  id: S10_floor_gap_v2
+  version: 2
+  skill: floor_gap
+  description: "ant crosses a floor gap in a corridor to reach the goal."
+
+start:
+  cell: [0, -1]
+  heading: toward_goal
+  position_jitter: 0.5
+  heading_jitter: 15.0
+
+grid:
+  cell_size: 5.0
+  grid_size: 5
+  wall_height: 3.0
+  walls: none
+  closed_walls:
+    - [[-1, 2], [0, 2]]
+    - [[-1, 1], [0, 1]]
+    - [[-1, 0], [0, 0]]
+    - [[-1, -1], [0, -1]]
+    - [[-1, -2], [0, -2]]
+    - [[0, 2], [1, 2]]
+    - [[0, 1], [1, 1]]
+    - [[0, 0], [1, 0]]
+    - [[0, -1], [1, -1]]
+    - [[0, -2], [1, -2]]
+  removed_walls: []
+  openings: []
+  obstacles: []
+  floor_gaps:
+    - cell: [0, 0]
+      crossing: y
+      width: 0.5
+      offset: 0.0
+      length: 5.0
+  gap_depth: 1.0
+  route_waypoints: false
+  goal_radius: 0.5
+  hold_steps: 5
+  goal_encoding: egocentric
+  shaping_weight: 0.0
+  shaping_gamma: 0.99
+  fixed_goal: [0, 2]
+  waypoints: []
+
+sensors:
+  ray_count: 16
+  ray_length: 5.0
+  down_ray_count: 8
+  down_ray_radii: [1.0, 1.5]
+  down_ray_length: 2.0
+  frame: body
+
+
+reward:
+  mode: dense
+  target_velocity: 3.0
+  finish_bonus: 10.0
+
+termination:
+  fall_height: -0.75
+  nonfoot_contact: false     # v2: stumbles no longer end the episode
+  max_episode_seconds: 25.0
+
+simulation:
+  physics_timestep: 0.005
+  control_timestep: 0.025

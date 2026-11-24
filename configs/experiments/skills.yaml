@@ -25,15 +25,18 @@ total_timesteps: 500000
 set: []
 #  - video.train_every_episodes=100
 
+# v2 entries replace the first attempts at S06, S09, S10 and S11 (24 Nov):
+# their v1 runs stay in runs/ and index.csv under the v1 names. Each v2
+# course file says what changed.
 tasks:
   - {task: S01_straight_open, env: skills/S01_straight_open}
   - {task: S02_straight_corridor, env: skills/S02_straight_corridor}
   - {task: S03_corner_left, env: skills/S03_corner_left}
   - {task: S04_corner_right, env: skills/S04_corner_right}
   - {task: S05_opening_wide, env: skills/S05_opening_wide}
-  - {task: S06_opening_narrow, env: skills/S06_opening_narrow}
+  - {task: S06_opening_narrow_v2, env: skills/S06_opening_narrow_v2, total_timesteps: 1000000}
   - {task: S07_detour_obstacle, env: skills/S07_detour_obstacle}
   - {task: S08_diagonal_room, env: skills/S08_diagonal_room}
-  - {task: S09_arrive_hold, env: skills/S09_arrive_hold}
-  - {task: S10_floor_gap, env: skills/S10_floor_gap}
-  - {task: S11_turn_around, env: skills/S11_turn_around}
+  - {task: S09_arrive_hold_v2, env: skills/S09_arrive_hold_v2, total_timesteps: 1000000}
+  - {task: S10_floor_gap_v2, env: skills/S10_floor_gap_v2, total_timesteps: 1000000}
+  - {task: S11_turn_around_v2, env: skills/S11_turn_around_v2}

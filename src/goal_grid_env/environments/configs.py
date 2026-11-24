@@ -294,6 +294,13 @@ class CourseConfig:
     # None = position only; "travel" = face from start towards goal; or degrees
     facing: str | float | None = None
     facing_tolerance: float = 30.0
+    # Potential-based reward for turning towards the facing target (needs
+    # grid.facing): w * (gamma * cos(err') - cos(err)) each step.
+    facing_weight: float = 0.0
+    # End the episode when a non-foot body part touches the floor. Off lets
+    # the walker recover from stumbles (squeezing through a doorway, a leg
+    # dropping into a trench); falling into a trench still ends it.
+    nonfoot_contact_termination: bool = True
     waypoints: tuple[tuple[int, int], ...] = ()
     route_waypoints: bool = False
     # generalist mixture: ((course file, weight), ...)
@@ -389,6 +396,11 @@ def load_course_config(difficulty: str) -> CourseConfig:
     config = replace(config, source_path=str(path))
     course_layout.validate_course(config)
 
+    if config.facing_weight and config.facing is None:
+        raise ValueError(
+            f"{path}: reward.facing_weight needs grid.facing (the heading to reward turning towards)."
+        )
+
     return config
 
 
@@ -448,6 +460,8 @@ def _course_from_data(data: dict[str, Any]) -> CourseConfig:
         ),
         turn_leg_length=float(course.get("turn_leg_length", 0.0) or 0.0),
         fall_height=float(termination["fall_height"]),
+        nonfoot_contact_termination=_as_bool(termination.get("nonfoot_contact", True), "termination.nonfoot_contact"),
+        facing_weight=float(reward.get("facing_weight", 0.0)),
         max_episode_seconds=float(termination["max_episode_seconds"]),
         physics_timestep=float(simulation.get("physics_timestep", 0.005)),
         control_timestep=float(simulation.get("control_timestep", 0.025)),
@@ -583,6 +597,13 @@ def load_mixture_layouts(config: CourseConfig, embodiment: str | None = None) ->
         layouts = tuple(apply_embodiment_config(layout, embodiment) for layout in layouts)
 
     return layouts
+
+
+def _as_bool(value, label: str) -> bool:
+    if isinstance(value, bool):
+        return value
+
+    raise ValueError(f"{label} must be true or false, got {value!r}.")
 
 
 def _fixed_goal_text(value) -> str | None:
