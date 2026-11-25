@@ -32,12 +32,16 @@ eval:
   episodes: 20
   seed: 10000           # episode k uses seed + k, the same for every run
 checkpoint_every_steps: 50000
+# Save everything needed to continue after a crash (model, replay buffer,
+# trainer state) to <run>/resume/, overwriting the last save. The buffer is
+# ~1.5 GB, so not too often; deleted when the run completes. 0 = never.
+resume_every_steps: 1000000
 
 # --- simulated video ---------------------------------------------------
 # Rendering only happens on recorded episodes. Files go to
 # <run>/videos/{train,eval}/ and, with W&B on, to the run's media panel.
 video:
-  train_every_episodes: 100   # record one training episode in every N; 0 = never
+  train_every_episodes: 250   # record one training episode in every N; 0 = never
   eval_every: 4               # record at every Nth periodic evaluation; 0 = never
   eval_episodes: 1            # episodes recorded at each of those evaluations
   final_episodes: 3           # episodes recorded with the final policy

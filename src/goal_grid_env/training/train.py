@@ -2,8 +2,11 @@
 
     python scripts/train.py --env grid_plus --algorithm td3 --seed 0
 
+    python scripts/train.py --resume runs/skills/td3/S01/seed_0/<time>
+
 Stock Stable Baselines3 throughout: no custom losses. The run folder records
-everything needed to repeat the run (see runs.py).
+everything needed to repeat the run (see runs.py), and, while the run is
+going, everything needed to continue it after a crash (see resume.py).
 """
 
 from __future__ import annotations
@@ -20,7 +23,7 @@ from typing import Any
 
 import yaml
 
-from . import algorithms
+from . import algorithms, resume
 from .runs import (
     append_index,
     episodes_to_target,
@@ -81,14 +84,22 @@ def _merge_nested(config: dict[str, Any], overrides: dict[str, Any]) -> dict[str
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--env", required=True, help="Course name (grid_plus, skills/S01_straight_open) or path to a course YAML.")
+    parser.add_argument("--env", help="Course name (grid_plus, skills/S01_straight_open) or path to a course YAML.")
     parser.add_argument(
         "--eval-env",
         default=None,
         help="Course to evaluate on, if not the training course: e.g. the target course of a curriculum or mixture. Default: --env.",
     )
-    parser.add_argument("--algorithm", required=True, choices=algorithms.ALGORITHMS)
-    parser.add_argument("--seed", type=int, required=True)
+    parser.add_argument("--algorithm", choices=algorithms.ALGORITHMS)
+    parser.add_argument("--seed", type=int)
+    parser.add_argument(
+        "--resume",
+        type=Path,
+        default=None,
+        metavar="RUN_DIR",
+        help="Continue an unfinished run from its last resume save, in the same folder and with its original "
+        "settings (only --device and --verbose may change). --env/--algorithm/--seed are then not needed.",
+    )
     parser.add_argument("--embodiment", default="ant")
     parser.add_argument("--phase", default="skills", help="skills | generalist | hard | dev")
     parser.add_argument("--task", default=None, help="Name used in the run path and index. Default: the course name.")
@@ -160,14 +171,26 @@ def adaptive_budget(args):
     )
 
 
-def train_adaptive(model, callback, eval_env, budget, run_dir, *, seed, clock):
+def train_adaptive(model, callback, eval_env, budget, run_dir, *, seed, clock, progress=None, after_check=None):
     """Train in chunks to each check point; stop once learned (and past the
-    minimum) or at the maximum. Returns learned_at / stop_reason / last_check."""
+    minimum) or at the maximum. Returns learned_at / stop_reason / last_check.
+
+    ``progress`` (a dict, updated in place) carries learned_at and the last
+    check across a resume; ``after_check`` is called after each check (the
+    resume save)."""
     from .adaptive import CheckLog, learning_check
 
-    log = CheckLog(run_dir / "metrics" / "checks.csv")
-    learned_at = None
-    result = None
+    progress = {} if progress is None else progress
+    log = CheckLog(run_dir / "metrics" / "checks.csv", append=bool(progress))
+    learned_at = progress.get("learned_at")
+    result = progress.get("last_check")
+
+    if result is not None:
+        # Resumed right after a check: it may already be time to stop.
+        reason = budget.should_stop(int(model.num_timesteps), result["passed"])
+
+        if reason and int(model.num_timesteps) == progress.get("checked_at"):
+            return {"learned_at": learned_at, "stop_reason": reason, "last_check": result}
 
     while True:
         target = budget.next_target(int(model.num_timesteps))
@@ -182,6 +205,11 @@ def train_adaptive(model, callback, eval_env, budget, run_dir, *, seed, clock):
 
         if result["passed"] and learned_at is None:
             learned_at = int(model.num_timesteps)
+
+        progress.update(learned_at=learned_at, last_check=result, checked_at=int(model.num_timesteps))
+
+        if after_check is not None:
+            after_check()
 
         print(
             f"[check] {int(model.num_timesteps):,} steps: mean {result['mean_success']:.2f}, "
@@ -207,14 +235,45 @@ def _wandb_check(result, timesteps):
         wandb.log(values, step=timesteps)
 
 
-def train(args: argparse.Namespace) -> Path:
-    from stable_baselines3.common.callbacks import CallbackList, CheckpointCallback
+def _json_args(args: argparse.Namespace) -> dict[str, Any]:
+    """The parsed arguments, JSON-safe, for metadata (and so for --resume)."""
+    skip = {"argv", "script", "resume"}
 
-    from goal_grid_env.environments.gymnasium import make_gym_environment
+    return {key: (str(value) if isinstance(value, Path) else value) for key, value in vars(args).items() if key not in skip}
 
-    from .callbacks import EpisodeLogger, PeriodicEvaluation, RecorderClock
-    from .video import recorder_from_config
 
+def args_for_resume(cli: argparse.Namespace) -> tuple[argparse.Namespace, dict[str, Any]]:
+    """The original run's arguments, from its metadata; only --device and
+    --verbose come from the resuming command line."""
+    run_dir = Path(cli.resume)
+    metadata_path = run_dir / "metadata.json"
+
+    if not metadata_path.is_file():
+        raise SystemExit(f"--resume: no metadata.json in {run_dir}")
+
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+
+    if "args" not in metadata:
+        raise SystemExit(f"--resume: {run_dir} was started before resume support and cannot be resumed.")
+
+    if not resume.has_resume_state(run_dir):
+        raise SystemExit(f"--resume: {run_dir} has no resume save yet (resume/state.json); start it again instead.")
+
+    saved = dict(metadata["args"])
+    args = argparse.Namespace(**saved)
+    args.run_root = Path(saved["run_root"])
+    args.algorithm_config_dir = Path(saved["algorithm_config_dir"]) if saved.get("algorithm_config_dir") else None
+    args.device = cli.device
+    args.verbose = cli.verbose
+    args.resume = run_dir
+    args.argv = getattr(cli, "argv", [])
+    args.script = getattr(cli, "script", "scripts/train.py")
+
+    return args, metadata
+
+
+def _set_up_run(args: argparse.Namespace):
+    """New run: resolve configs, make the folder, write metadata."""
     base = algorithms.load_algorithm_config(args.algorithm, args.algorithm_config_dir)
     overrides = _merge_nested(base, parse_overrides(args.overrides))
 
@@ -243,10 +302,11 @@ def train(args: argparse.Namespace) -> Path:
         target.parent.mkdir(exist_ok=True)
         shutil.copyfile(entry, target)
 
-    started = datetime.now()
+    budget = adaptive_budget(args)
     metadata = {
-        "started_at": started.isoformat(timespec="seconds"),
+        "started_at": datetime.now().isoformat(timespec="seconds"),
         "command": exact_command([getattr(args, "script", "scripts/train.py"), *getattr(args, "argv", [])]),
+        "args": _json_args(args),
         "phase": args.phase,
         "task": task,
         "method": args.method,
@@ -261,37 +321,100 @@ def train(args: argparse.Namespace) -> Path:
         "git": git_state(REPO_ROOT),
         "versions": package_versions(),
         "device_requested": args.device,
-        "adaptive": None if adaptive_budget(args) is None else adaptive_budget(args).describe(),
+        "adaptive": None if budget is None else budget.describe(),
+        "resumes": [],
     }
     write_json(run_dir / "metadata.json", metadata)
 
-    wandb_run = None
+    return run_dir, config, task, metadata
 
-    if args.wandb_project:
-        import wandb
 
-        wandb_run = wandb.init(
-            project=args.wandb_project,
-            entity=args.wandb_entity,
-            group=args.wandb_group or f"{args.phase}/{task}",
-            job_type=args.method,
-            name=f"{args.algorithm}_{task}_seed{args.seed}_{run_dir.name}",
-            tags=[args.algorithm, args.phase, task, args.method],
-            config=metadata,
-            dir=str(run_dir),
-            mode=args.wandb_mode,
-        )
-        metadata["wandb"] = {
-            "project": args.wandb_project,
-            "entity": wandb_run.entity if wandb_run else args.wandb_entity,
-            "id": wandb_run.id if wandb_run else None,
-            "url": getattr(wandb_run, "url", None),
-            "mode": args.wandb_mode or os.environ.get("WANDB_MODE", "online"),
+def _set_up_resume(args: argparse.Namespace, metadata: dict[str, Any]):
+    """Resumed run: the saved config, CSVs trimmed back to the save point."""
+    run_dir = Path(args.resume)
+    state = resume.load_state(run_dir)
+    config = metadata["algorithm_config"]
+    task = metadata["task"]
+    course, _ = resolved_course(args.env, args.embodiment)
+
+    if course != metadata.get("course_config"):
+        print(f"[resume] warning: {args.env} has changed since the run started; using the current file.", flush=True)
+
+    for name in ("monitor.csv", "eval.csv", "checks.csv"):
+        resume.trim_csv(run_dir / "metrics" / name, int(state["timesteps"]))
+
+    metadata.setdefault("resumes", []).append(
+        {
+            "at": datetime.now().isoformat(timespec="seconds"),
+            "from_timesteps": int(state["timesteps"]),
+            "git": git_state(REPO_ROOT),
+            "device_requested": args.device,
         }
-        write_json(run_dir / "metadata.json", metadata)
+    )
+    write_json(run_dir / "metadata.json", metadata)
+    print(f"[resume] {run_dir} from {int(state['timesteps']):,} steps", flush=True)
+
+    return run_dir, config, task, state
+
+
+def _start_wandb(args, task, run_dir, metadata):
+    import wandb
+
+    previous = metadata.get("wandb") or {}
+    run = wandb.init(
+        project=args.wandb_project,
+        entity=args.wandb_entity,
+        group=args.wandb_group or f"{args.phase}/{task}",
+        job_type=args.method,
+        name=f"{args.algorithm}_{task}_seed{args.seed}_{run_dir.name}",
+        tags=[args.algorithm, args.phase, task, args.method],
+        config={key: value for key, value in metadata.items() if key != "resumes"},
+        dir=str(run_dir),
+        mode=args.wandb_mode,
+        # A resumed run continues the same W&B run.
+        id=previous.get("id"),
+        resume="allow" if previous.get("id") else None,
+    )
+    metadata["wandb"] = {
+        "project": args.wandb_project,
+        "entity": run.entity if run else args.wandb_entity,
+        "id": run.id if run else None,
+        "url": getattr(run, "url", None),
+        "mode": args.wandb_mode or os.environ.get("WANDB_MODE", "online"),
+    }
+    write_json(run_dir / "metadata.json", metadata)
+
+    return run
+
+
+def train(args: argparse.Namespace) -> Path:
+    from stable_baselines3.common.callbacks import CallbackList, CheckpointCallback
+
+    from goal_grid_env.environments.gymnasium import make_gym_environment
+
+    from .callbacks import EpisodeLogger, PeriodicEvaluation, RecorderClock, ResumeSaver
+    from .video import recorder_from_config
+
+    state: dict[str, Any] | None = None
+
+    if getattr(args, "resume", None):
+        metadata = getattr(args, "resume_metadata", None)
+
+        if metadata is None:
+            args, metadata = args_for_resume(args)
+
+        run_dir, config, task, state = _set_up_resume(args, metadata)
+    else:
+        run_dir, config, task, metadata = _set_up_run(args)
+
+    resumes = len(metadata.get("resumes", []))
+    # Fresh environment randomness after a resume, still determined by the seed.
+    env_seed = args.seed + 1000 * resumes
+    wandb_run = _start_wandb(args, task, run_dir, metadata) if args.wandb_project else None
 
     video = config.get("video") or {}
-    env = make_gym_environment(difficulty=args.env, embodiment=args.embodiment, seed=args.seed)
+    env = make_gym_environment(difficulty=args.env, embodiment=args.embodiment, seed=env_seed)
+    train_task = resume.task_of(env)
     train_recorder = None
 
     if int(video.get("train_every_episodes", 0)) > 0:
@@ -311,13 +434,21 @@ def train(args: argparse.Namespace) -> Path:
         embodiment=args.embodiment,
         seed=int(eval_settings["seed"]),
     )
+    eval_task = resume.task_of(eval_env)
     eval_recorder = None
 
     if int(video.get("eval_every", 0)) > 0 or int(video.get("final_episodes", 0)) > 0:
         eval_recorder = recorder_from_config(eval_env, run_dir / "videos" / "eval", "eval", video, wandb_key="video/eval")
         eval_env = eval_recorder
 
-    model = algorithms.build_model(config, env, seed=args.seed, device=args.device, verbose=args.verbose)
+    if state is None:
+        model = algorithms.build_model(config, env, seed=args.seed, device=args.device, verbose=args.verbose)
+    else:
+        model = resume.load_model(run_dir, algorithms.model_class(args.algorithm), env, args.device)
+        model.verbose = args.verbose
+        model.set_random_seed(env_seed)
+        # Start a fresh episode rather than continue the saved one.
+        model._last_obs = None
 
     target = config["target_success"]
     logger = EpisodeLogger(run_dir / "metrics" / "monitor.csv", window=int(target["window"]))
@@ -331,6 +462,42 @@ def train(args: argparse.Namespace) -> Path:
         video_every=int(video.get("eval_every", 0)),
         video_episodes=int(video.get("eval_episodes", 0)),
     )
+    budget = adaptive_budget(args)
+    progress: dict[str, Any] = {}
+    previous_wall = 0.0
+
+    if state is not None:
+        logger.restore(state["logger"])
+        evaluator.restore(state["evaluator"])
+        progress = dict(state.get("adaptive") or {})
+        previous_wall = float(state.get("wall_seconds", 0.0))
+
+        for task_obj, key in ((train_task, "train_sampler"), (eval_task, "eval_sampler")):
+            if task_obj is not None and state.get(key) and hasattr(task_obj, "restore_sampler_state"):
+                task_obj.restore_sampler_state(state[key])
+
+    clock = time.monotonic() - previous_wall
+    saved_at = {"timesteps": int(state["timesteps"]) if state else -1}
+
+    def save_resume(force: bool = False) -> None:
+        if not force and int(model.num_timesteps) == saved_at["timesteps"]:
+            return
+
+        resume.save(
+            run_dir,
+            model,
+            {
+                "logger": logger.state(),
+                "evaluator": evaluator.state(),
+                "adaptive": progress,
+                "train_sampler": train_task.sampler_state() if hasattr(train_task, "sampler_state") else None,
+                "eval_sampler": eval_task.sampler_state() if hasattr(eval_task, "sampler_state") else None,
+                "wall_seconds": time.monotonic() - clock,
+                "saved_at": datetime.now().isoformat(timespec="seconds"),
+            },
+        )
+        saved_at["timesteps"] = int(model.num_timesteps)
+
     callbacks = [logger, evaluator]
 
     if train_recorder is not None:
@@ -345,24 +512,46 @@ def train(args: argparse.Namespace) -> Path:
             )
         )
 
+    resume_every = int(config.get("resume_every_steps", 0))
+
+    # Adaptive runs also save at every learning check, so a timed save is
+    # only worth adding when it comes more often than the checks.
+    if resume_every > 0 and (budget is None or resume_every < budget.check_every):
+        callbacks.append(ResumeSaver(save_resume, resume_every))
+
     status = "failed"
-    clock = time.monotonic()
-    budget = adaptive_budget(args)
     adaptive_result: dict[str, Any] = {}
 
     try:
         if budget is None:
-            model.learn(total_timesteps=int(config["total_timesteps"]), callback=CallbackList(callbacks))
+            remaining = int(config["total_timesteps"]) - int(model.num_timesteps)
+
+            if remaining > 0:
+                model.learn(
+                    total_timesteps=remaining,
+                    callback=CallbackList(callbacks),
+                    reset_num_timesteps=state is None,
+                )
         else:
             adaptive_result = train_adaptive(
                 model, CallbackList(callbacks), eval_env, budget, run_dir,
                 seed=int(eval_settings["seed"]) + 50_000, clock=clock,
+                progress=progress,
+                after_check=(lambda: save_resume(force=True)) if resume_every > 0 else None,
             )
         status = "completed"
     except KeyboardInterrupt:
         status = "interrupted"
     finally:
         model.save(run_dir / "checkpoints" / "final.zip")
+
+        if status != "completed" and resume_every > 0:
+            # Keep what was learned since the last save. A failure inside
+            # this save leaves the previous complete save in place.
+            try:
+                save_resume()
+            except Exception as error:  # pragma: no cover - best effort
+                print(f"[resume] could not save on exit: {error}", flush=True)
 
         # Always end on an evaluation of the final policy, filmed.
         final_videos = int(video.get("final_episodes", 0))
@@ -392,13 +581,14 @@ def train(args: argparse.Namespace) -> Path:
             "wall_clock_seconds": round(wall, 1),
             "finished_at": datetime.now().isoformat(timespec="seconds"),
             "videos": len(list((run_dir / "videos").rglob("*.mp4"))) if (run_dir / "videos").exists() else 0,
+            "resumes": resumes,
         }
 
         if budget is not None:
             summary["adaptive"] = budget.describe()
-            summary["learned_at"] = adaptive_result.get("learned_at")
+            summary["learned_at"] = adaptive_result.get("learned_at", progress.get("learned_at"))
             summary["stop_reason"] = adaptive_result.get("stop_reason", status)
-            summary["last_check"] = adaptive_result.get("last_check")
+            summary["last_check"] = adaptive_result.get("last_check", progress.get("last_check"))
         write_json(run_dir / "summary.json", summary)
         append_index(
             args.run_root,
@@ -412,6 +602,10 @@ def train(args: argparse.Namespace) -> Path:
                 "run_dir": str(Path(run_dir).resolve()),
             },
         )
+
+        if status == "completed":
+            # The replay buffer is large; a finished run no longer needs it.
+            resume.discard(run_dir)
 
         if wandb_run is not None:
             wandb_run.summary.update(summary)
@@ -427,8 +621,16 @@ def main(argv: list[str] | None = None) -> Path:
     import sys
 
     argv = list(sys.argv[1:] if argv is None else argv)
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
     args.argv = argv
+
+    if args.resume is None:
+        missing = [flag for flag, value in (("--env", args.env), ("--algorithm", args.algorithm), ("--seed", args.seed)) if value is None]
+
+        if missing:
+            parser.error(f"the following arguments are required: {', '.join(missing)} (or --resume RUN_DIR)")
+
     run_dir = train(args)
     print(run_dir)
 

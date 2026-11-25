@@ -61,12 +61,16 @@ def _wandb_log(values: dict[str, Any], step: int) -> None:
 
 
 class _CsvAppender:
-    def __init__(self, path: Path, columns):
+    def __init__(self, path: Path, columns, *, append: bool = False):
         self.path = Path(path)
         self.columns = tuple(columns)
-        self._file = self.path.open("w", newline="", encoding="utf-8")
+        resume = append and self.path.exists()
+        self._file = self.path.open("a" if resume else "w", newline="", encoding="utf-8")
         self._writer = csv.DictWriter(self._file, fieldnames=self.columns, extrasaction="ignore")
-        self._writer.writeheader()
+
+        if not resume:
+            self._writer.writeheader()
+
         self._file.flush()
 
     def write(self, row: dict[str, Any]) -> None:
@@ -96,13 +100,28 @@ class EpisodeLogger(BaseCallback):
         self._length = 0
         self._start = time.monotonic()
         self._csv: _CsvAppender | None = None
+        self._resumed = False
+        self._wall_offset = 0.0
+
+    def state(self) -> dict:
+        return {
+            "episodes": self.episodes,
+            "successes": [bool(s) for s in self.successes],
+            "wall_seconds": time.monotonic() - self._start,
+        }
+
+    def restore(self, state: dict) -> None:
+        self.episodes = int(state["episodes"])
+        self.successes = [bool(s) for s in state["successes"]]
+        self._wall_offset = float(state.get("wall_seconds", 0.0))
+        self._resumed = True
 
     def _on_training_start(self) -> None:
         # learn() may be called several times (adaptive budgets): keep one
         # file and one clock across the calls.
         if self._csv is None:
-            self._csv = _CsvAppender(self.path, MONITOR_COLUMNS)
-            self._start = time.monotonic()
+            self._csv = _CsvAppender(self.path, MONITOR_COLUMNS, append=self._resumed)
+            self._start = time.monotonic() - self._wall_offset
 
     def _on_step(self) -> bool:
         reward = float(np.asarray(self.locals["rewards"]).reshape(-1)[0])
@@ -167,6 +186,29 @@ class RecorderClock(BaseCallback):
         return True
 
 
+class ResumeSaver(BaseCallback):
+    """Calls ``save()`` every ``every_steps`` steps (0 = never)."""
+
+    def __init__(self, save, every_steps: int):
+        super().__init__()
+        self.save = save
+        self.every_steps = int(every_steps)
+        self._next = None
+
+    def _on_step(self) -> bool:
+        if self.every_steps <= 0:
+            return True
+
+        if self._next is None:
+            self._next = (self.num_timesteps // self.every_steps + 1) * self.every_steps
+
+        if self.num_timesteps >= self._next:
+            self._next += self.every_steps
+            self.save()
+
+        return True
+
+
 class PeriodicEvaluation(BaseCallback):
     """Deterministic evaluation on fixed seeds every `every_steps` steps.
 
@@ -202,11 +244,30 @@ class PeriodicEvaluation(BaseCallback):
         self._next = self.every_steps
         self._start = time.monotonic()
         self._csv: _CsvAppender | None = None
+        self._resumed = False
+        self._wall_offset = 0.0
+
+    def state(self) -> dict:
+        return {
+            "evaluations": self.evaluations,
+            "last_success": self.last_success,
+            "last_timesteps": self.last_timesteps,
+            "next": self._next,
+            "wall_seconds": time.monotonic() - self._start,
+        }
+
+    def restore(self, state: dict) -> None:
+        self.evaluations = int(state["evaluations"])
+        self.last_success = state.get("last_success")
+        self.last_timesteps = state.get("last_timesteps")
+        self._next = int(state["next"])
+        self._wall_offset = float(state.get("wall_seconds", 0.0))
+        self._resumed = True
 
     def _on_training_start(self) -> None:
         if self._csv is None:
-            self._csv = _CsvAppender(self.path, EVAL_COLUMNS)
-            self._start = time.monotonic()
+            self._csv = _CsvAppender(self.path, EVAL_COLUMNS, append=self._resumed)
+            self._start = time.monotonic() - self._wall_offset
 
     def _on_step(self) -> bool:
         if self.every_steps > 0 and self.num_timesteps >= self._next:
@@ -238,7 +299,7 @@ class PeriodicEvaluation(BaseCallback):
         summary = summarize(episodes)
 
         if self._csv is None:
-            self._csv = _CsvAppender(self.path, EVAL_COLUMNS)
+            self._csv = _CsvAppender(self.path, EVAL_COLUMNS, append=self._resumed)
 
         self.last_success = summary["success_rate"]
         self.last_timesteps = self.num_timesteps

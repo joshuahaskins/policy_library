@@ -43,6 +43,7 @@ TRAINER_KEYS = (
     "checkpoint_every_steps",
     "target_success",
     "video",
+    "resume_every_steps",
 )
 
 SHARED_KEYS = frozenset(SB3_SHARED_KEYS + TRAINER_KEYS)
@@ -65,6 +66,7 @@ INT_KEYS = (
     "train_freq",
     "gradient_steps",
     "checkpoint_every_steps",
+    "resume_every_steps",
     "policy_delay",
 )
 FLOAT_KEYS = (

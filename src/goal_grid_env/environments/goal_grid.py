@@ -679,6 +679,24 @@ class GoalGridTask(MetricRunThroughCorridor):
             self._stage += 1
             self._stage_history.clear()
 
+    def sampler_state(self) -> dict:
+        """Which course comes next: enough to continue a resumed run where
+        it left off (curriculum stage and its recent results, round-robin
+        position)."""
+        return {
+            "stage": int(self._stage),
+            "stage_history": [bool(x) for x in self._stage_history],
+            "round_robin_index": int(self._round_robin_index),
+            "last_layout_index": self._last_layout_index,
+        }
+
+    def restore_sampler_state(self, state: dict) -> None:
+        self._stage = int(state.get("stage", 0))
+        self._stage_history.clear()
+        self._stage_history.extend(bool(x) for x in state.get("stage_history", []))
+        self._round_robin_index = int(state.get("round_robin_index", 0))
+        self._last_layout_index = state.get("last_layout_index")
+
     def _choose_layout(self, random_state) -> int:
         if len(self._layouts) == 1:
             return 0

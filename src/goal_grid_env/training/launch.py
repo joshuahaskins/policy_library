@@ -103,6 +103,8 @@ class Job:
     overrides: list[str] = field(default_factory=list)
     eval_env: str | None = None
     adaptive: dict | None = None
+    # an unfinished run folder to continue instead of starting afresh
+    resume: str | None = None
     # filled in when it runs
     status: str = "queued"
     gpu: str | None = None
@@ -193,7 +195,50 @@ def completed_runs(run_root: Path, phase: str) -> set[tuple[str, str, int]]:
     return done
 
 
+def unfinished_run(run_root: Path, phase: str, job: Job) -> Path | None:
+    """The newest run folder for this job that stopped before finishing and
+    has a resume save, if any."""
+    from .resume import has_resume_state
+
+    safe_task = job.task.replace("/", "__").replace("\\", "__")
+    seed_dir = Path(run_root) / phase / job.algorithm / safe_task / f"seed_{job.seed}"
+
+    if not seed_dir.is_dir():
+        return None
+
+    for run_dir in sorted((d for d in seed_dir.iterdir() if d.is_dir()), reverse=True):
+        try:
+            status = json.loads((run_dir / "summary.json").read_text(encoding="utf-8")).get("status")
+        except (OSError, ValueError):
+            status = None  # killed before it could write a summary
+
+        if status == "completed":
+            return None  # the newest attempt finished; nothing to resume
+
+        if has_resume_state(run_dir):
+            return run_dir
+
+    return None
+
+
+def attach_resumes(jobs: list[Job], run_root: Path, phase: str) -> int:
+    count = 0
+
+    for job in jobs:
+        found = unfinished_run(run_root, phase, job)
+
+        if found is not None:
+            job.resume = str(found)
+            count += 1
+
+    return count
+
+
 def train_command(job: Job, experiment, *, run_root: Path, device: str, extra_set=(), wandb_mode=None, no_wandb=False) -> list[str]:
+    if job.resume:
+        # Everything else comes from the run's own metadata.
+        return [sys.executable, str(TRAIN_SCRIPT), "--resume", job.resume, "--device", device]
+
     command = [
         sys.executable,
         str(TRAIN_SCRIPT),
@@ -416,6 +461,10 @@ def cmd_run(args) -> int:
     experiment = load_experiment(args.experiment)
     jobs = build_jobs(experiment, algorithm=args.algorithm, tasks=[args.task], seeds=[args.seed])
     job = jobs[0]
+
+    if not args.no_resume and attach_resumes([job], args.run_root, experiment["phase"]):
+        print(f"Resuming unfinished run {job.resume} (--no-resume to start afresh).", flush=True)
+
     device = args.device or ("cpu" if args.gpu == "cpu" else ("cuda" if args.gpu is not None else "auto"))
     command = train_command(
         job,
@@ -439,17 +488,18 @@ def cmd_suite(args) -> int:
     jobs = build_jobs(experiment, algorithm=args.algorithm, tasks=_split(args.tasks), seeds=_split(args.seeds))
     done = set() if args.rerun_completed else completed_runs(args.run_root, experiment["phase"])
     todo = [j for j in jobs if (j.algorithm, j.task, j.seed) not in done]
+    resuming = 0 if args.no_resume else attach_resumes(todo, args.run_root, experiment["phase"])
     gpus = parse_gpus(args.gpus)
     skipped = len(jobs) - len(todo)
     print(
-        f"{experiment['name']}: {len(jobs)} runs ({len(todo)} to do, {skipped} already completed) "
+        f"{experiment['name']}: {len(jobs)} runs ({len(todo)} to do{f', {resuming} resuming' if resuming else ''}, {skipped} already completed) "
         f"on {len(gpus) * args.runs_per_gpu} slots ({', '.join('CPU' if g == 'cpu' else 'GPU ' + g for g in gpus)} x {args.runs_per_gpu})",
         flush=True,
     )
 
     if args.dry_run:
         for job in todo:
-            print("  " + job.name)
+            print("  " + job.name + (f"  (resume {job.resume})" if job.resume else ""))
 
         return 0
 
@@ -553,6 +603,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--no-wandb", action="store_true", help="Do not log to W&B.")
         p.add_argument("--threads-per-run", type=int, default=2, help="CPU threads each run may use (OMP/MKL).")
         p.add_argument("--dry-run", action="store_true", help="Print what would run and stop.")
+        p.add_argument("--no-resume", action="store_true", help="Start unfinished runs afresh instead of continuing them from their last resume save.")
 
     run = sub.add_parser("run", help="Train one task / algorithm / seed.")
     run.add_argument("task")

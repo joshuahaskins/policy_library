@@ -134,8 +134,11 @@ def learning_check(model, eval_env, budget: AdaptiveBudget, *, seed: int) -> dic
 class CheckLog:
     COLUMNS = ("timesteps", "wall_seconds", "passed", "mean_success", "min_success", "failing", "success_by_course")
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, *, append: bool = False):
         self.path = Path(path)
+
+        if append and self.path.exists():
+            return
 
         with self.path.open("w", newline="", encoding="utf-8") as file:
             csv.writer(file).writerow(self.COLUMNS)

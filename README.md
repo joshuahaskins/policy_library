@@ -174,6 +174,20 @@ past `--min-timesteps`, or at `--max-timesteps`. Each check is a row of
 passing check) and `stop_reason`. `configs/experiments/generalist.yaml` uses this: 5M
 steps minimum, checks every 1M, 15M maximum, every skill at 0.8.
 
+### Resuming after a crash
+
+Every `resume_every_steps` (shared.yaml, default 1M; adaptive runs also save at every
+learning check) and whenever a run is interrupted or fails, the run saves
+`<run>/resume/`: the model, its replay buffer and the trainer's bookkeeping (episode
+count, evaluation schedule, learning-check results, curriculum stage). Continue with
+`scripts/train.py --resume <run> [--device cuda]`, which uses the run's original
+settings and folder, trims log rows written after the save, and continues the same W&B
+run. Re-running the same `launch.py run`/`suite` command does this automatically for any
+unfinished run (`--no-resume` starts afresh). The replay buffer is about 1.5 GB per run,
+so keep that free per running job; the folder is deleted when the run completes. A run
+that resumed has more than one `index.csv` row (e.g. `failed` then `completed`): use the
+last one per `run_dir`. Don't edit a run's course or algorithm files before resuming it.
+
 ### Video
 
 The `video` block in `configs/algorithms/shared.yaml` sets how often episodes are filmed:
