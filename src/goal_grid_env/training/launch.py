@@ -62,7 +62,13 @@ def load_experiment(path: Path) -> dict[str, Any]:
         if not isinstance(task, dict) or "task" not in task or "env" not in task:
             raise ValueError(f"Each task in {path} needs 'task' and 'env'.")
 
-        extra = set(task) - {"task", "env", "eval_env", "total_timesteps", "set"}
+        extra = set(task) - {"task", "env", "eval_env", "total_timesteps", "set", "adaptive"}
+
+        if "adaptive" in task:
+            unknown = set(task["adaptive"] or {}) - {"min", "check_every", "max", "threshold", "thresholds", "episodes_per_course"}
+
+            if unknown or "max" not in (task["adaptive"] or {}):
+                raise ValueError(f"Task {task.get('task')}: adaptive needs 'max' and takes min, check_every, max, threshold, thresholds, episodes_per_course; got {sorted(task['adaptive'] or {})}")
 
         if extra:
             raise ValueError(f"Unknown keys for task {task.get('task')}: {sorted(extra)}")
@@ -96,6 +102,7 @@ class Job:
     total_timesteps: int | None
     overrides: list[str] = field(default_factory=list)
     eval_env: str | None = None
+    adaptive: dict | None = None
     # filled in when it runs
     status: str = "queued"
     gpu: str | None = None
@@ -160,6 +167,7 @@ def build_jobs(experiment, *, algorithm: str, tasks=None, seeds=None) -> list[Jo
                         total_timesteps=task.get("total_timesteps", experiment.get("total_timesteps")),
                         overrides=[*experiment.get("set", []), *task.get("set", [])],
                         eval_env=task.get("eval_env"),
+                        adaptive=task.get("adaptive"),
                     )
                 )
 
@@ -204,6 +212,25 @@ def train_command(job: Job, experiment, *, run_root: Path, device: str, extra_se
 
     if job.eval_env:
         command += ["--eval-env", job.eval_env]
+
+    if job.adaptive:
+        a = job.adaptive
+        command += ["--max-timesteps", str(int(a["max"]))]
+
+        if a.get("min"):
+            command += ["--min-timesteps", str(int(a["min"]))]
+
+        if a.get("check_every"):
+            command += ["--check-every", str(int(a["check_every"]))]
+
+        if a.get("threshold") is not None:
+            command += ["--learned-threshold", str(float(a["threshold"]))]
+
+        if a.get("episodes_per_course"):
+            command += ["--check-episodes", str(int(a["episodes_per_course"]))]
+
+        for course, value in (a.get("thresholds") or {}).items():
+            command += ["--course-threshold", f"{course}={float(value)}"]
 
     for override in [*job.overrides, *extra_set]:
         command += ["--set", override]

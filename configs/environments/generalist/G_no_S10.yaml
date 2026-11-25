@@ -1,0 +1,19 @@
+# Generalist course without the floor gap (if S10 is dropped from the library).
+# Latest version of every skill course, one per episode in a fixed cycle
+# (round_robin), so every skill gets the same number of episodes. Train
+# and evaluate on this file: each episode reports its course_id, and the
+# learning check scores every course separately.
+meta: {id: G_no_S10, version: 1}
+mixture:
+  sampling: round_robin
+  courses:
+    - {path: skills/S01_straight_open.yaml}
+    - {path: skills/S02_straight_corridor.yaml}
+    - {path: skills/S03_corner_left.yaml}
+    - {path: skills/S04_corner_right.yaml}
+    - {path: skills/S05_opening_wide.yaml}
+    - {path: skills/S06_opening_narrow_v2.yaml}
+    - {path: skills/S07_detour_obstacle.yaml}
+    - {path: skills/S08_diagonal_room.yaml}
+    - {path: skills/S09_arrive_hold_v2.yaml}
+    - {path: skills/S11_turn_around_v2.yaml}

@@ -28,3 +28,9 @@ tasks:
   - {task: S06_mixture, env: curriculum/S06_mixture, eval_env: skills/S06_opening_narrow_v2}
   - {task: S10_curriculum, env: curriculum/S10_curriculum, eval_env: skills/S10_floor_gap_v2}
   - {task: S10_mixture, env: curriculum/S10_mixture, eval_env: skills/S10_floor_gap_v2}
+
+  # Extended run (25 Nov): the 1M-step S10 curriculum runs were all still
+  # improving (about +4 points per 100k steps) when they stopped. Same course,
+  # 3x the budget, all three algorithms, so the curve can be followed to where
+  # it levels off. Separate task name so 1M and 3M results never mix.
+  - {task: S10_curriculum_3M, env: curriculum/S10_curriculum, eval_env: skills/S10_floor_gap_v2, total_timesteps: 3000000}

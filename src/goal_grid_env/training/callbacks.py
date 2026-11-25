@@ -98,8 +98,11 @@ class EpisodeLogger(BaseCallback):
         self._csv: _CsvAppender | None = None
 
     def _on_training_start(self) -> None:
-        self._csv = _CsvAppender(self.path, MONITOR_COLUMNS)
-        self._start = time.monotonic()
+        # learn() may be called several times (adaptive budgets): keep one
+        # file and one clock across the calls.
+        if self._csv is None:
+            self._csv = _CsvAppender(self.path, MONITOR_COLUMNS)
+            self._start = time.monotonic()
 
     def _on_step(self) -> bool:
         reward = float(np.asarray(self.locals["rewards"]).reshape(-1)[0])
@@ -201,8 +204,9 @@ class PeriodicEvaluation(BaseCallback):
         self._csv: _CsvAppender | None = None
 
     def _on_training_start(self) -> None:
-        self._csv = _CsvAppender(self.path, EVAL_COLUMNS)
-        self._start = time.monotonic()
+        if self._csv is None:
+            self._csv = _CsvAppender(self.path, EVAL_COLUMNS)
+            self._start = time.monotonic()
 
     def _on_step(self) -> bool:
         if self.every_steps > 0 and self.num_timesteps >= self._next:

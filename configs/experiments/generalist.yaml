@@ -1,0 +1,52 @@
+# One generalist per algorithm, trained on every base skill at once.
+#
+# Budget is adaptive (training/adaptive.py): every 1M steps a learning check
+# plays 10 episodes on each skill course; the run stops at the first check
+# where every skill reaches its threshold, once past 5M steps, or at 15M
+# steps regardless. learned_at in summary.json is the first passing check, so
+# training time can be compared with the library's per-skill budgets.
+#
+# Run only one of the two tasks, once S10's fate is decided:
+#   python scripts/launch.py --experiment configs/experiments/generalist.yaml suite \
+#       --algorithm all --tasks G_all_skills --gpus ... --runs-per-gpu ...
+
+name: generalist
+phase: generalist
+embodiment: ant
+algorithms: [sac, td3, ddpg]
+seeds: [0, 1, 2]
+
+wandb:
+  project: skill-library
+  entity: null
+  mode: online
+
+# Larger networks than the skills' 128x128: one network must cover all of them.
+set:
+  - 'net_arch={pi: [256, 256, 256], qf: [256, 256, 256]}'
+  - eval.every_steps=250000        # periodic eval plays every course; keep it occasional
+  - video.train_every_episodes=1000
+  - video.eval_every=4
+  - checkpoint_every_steps=1000000
+
+tasks:
+  - task: G_all_skills
+    env: generalist/G_all_skills
+    set: [eval.episodes=55]          # 5 per skill in the periodic eval
+    adaptive:
+      min: 5000000
+      check_every: 1000000
+      max: 15000000
+      threshold: 0.8
+      episodes_per_course: 10
+      thresholds: {}                 # e.g. {S10_floor_gap_v2: 0.6} if S10 stays at its library level
+  - task: G_no_S10
+    env: generalist/G_no_S10
+    set: [eval.episodes=50]
+    adaptive:
+      min: 5000000
+      check_every: 1000000
+      max: 15000000
+      threshold: 0.8
+      episodes_per_course: 10
+      thresholds: {}

@@ -162,6 +162,18 @@ python scripts/launch.py status                          # completed runs per ta
   `--wandb-mode offline`), then `wandb sync runs/skills/**/wandb/offline-run-*` from a
   machine that has it.
 
+### Train until learned
+
+Instead of a fixed step count, `train.py --max-timesteps N` (or `adaptive:` on an
+experiment task) trains in chunks of `--check-every` steps and runs a learning check
+after each: `--check-episodes` deterministic episodes on every course of the evaluation
+environment. The run stops at the first check where every course reaches
+`--learned-threshold` (per-course overrides with `--course-threshold course=value`) once
+past `--min-timesteps`, or at `--max-timesteps`. Each check is a row of
+`metrics/checks.csv` and a checkpoint; `summary.json` records `learned_at` (the first
+passing check) and `stop_reason`. `configs/experiments/generalist.yaml` uses this: 5M
+steps minimum, checks every 1M, 15M maximum, every skill at 0.8.
+
 ### Video
 
 The `video` block in `configs/algorithms/shared.yaml` sets how often episodes are filmed:

@@ -94,6 +94,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--task", default=None, help="Name used in the run path and index. Default: the course name.")
     parser.add_argument("--method", default="scratch", choices=METHODS)
     parser.add_argument("--total-timesteps", type=int, default=None, help="Override total_timesteps.")
+    adaptive = parser.add_argument_group(
+        "adaptive budget",
+        "Train until learned instead of for a fixed step count (see training/adaptive.py). "
+        "Setting --max-timesteps turns it on; --total-timesteps is then ignored.",
+    )
+    adaptive.add_argument("--max-timesteps", type=int, default=None, help="Hard stop.")
+    adaptive.add_argument("--min-timesteps", type=int, default=None, help="Never stop before this (default: --check-every).")
+    adaptive.add_argument("--check-every", type=int, default=1_000_000, help="Steps between learning checks.")
+    adaptive.add_argument("--learned-threshold", type=float, default=0.8, help="Success each course must reach.")
+    adaptive.add_argument("--course-threshold", action="append", metavar="COURSE=VALUE", help="Per-course threshold override; repeatable.")
+    adaptive.add_argument("--check-episodes", type=int, default=10, help="Learning-check episodes per course.")
     parser.add_argument("--set", action="append", dest="overrides", metavar="KEY=VALUE", help="Override any algorithm config key; repeatable. Dotted keys reach nested values (eval.episodes=5).")
     parser.add_argument("--algorithm-config-dir", type=Path, default=None)
     parser.add_argument("--run-root", type=Path, default=REPO_ROOT / "runs")
@@ -131,6 +142,69 @@ def resolved_course(env: str, embodiment: str) -> tuple[dict[str, Any], Path | N
     config = apply_embodiment_config(load_course_config(env), embodiment)
 
     return dataclasses.asdict(config), find_course_config(env)
+
+
+def adaptive_budget(args):
+    if getattr(args, "max_timesteps", None) is None:
+        return None
+
+    from .adaptive import AdaptiveBudget, parse_thresholds
+
+    return AdaptiveBudget(
+        min_timesteps=int(args.min_timesteps or args.check_every),
+        check_every=int(args.check_every),
+        max_timesteps=int(args.max_timesteps),
+        threshold=float(args.learned_threshold),
+        thresholds=parse_thresholds(args.course_threshold),
+        episodes_per_course=int(args.check_episodes),
+    )
+
+
+def train_adaptive(model, callback, eval_env, budget, run_dir, *, seed, clock):
+    """Train in chunks to each check point; stop once learned (and past the
+    minimum) or at the maximum. Returns learned_at / stop_reason / last_check."""
+    from .adaptive import CheckLog, learning_check
+
+    log = CheckLog(run_dir / "metrics" / "checks.csv")
+    learned_at = None
+    result = None
+
+    while True:
+        target = budget.next_target(int(model.num_timesteps))
+        model.learn(
+            total_timesteps=target - int(model.num_timesteps),
+            callback=callback,
+            reset_num_timesteps=False,
+        )
+        model.save(run_dir / "checkpoints" / f"check_{int(model.num_timesteps):09d}.zip")
+        result = learning_check(model, eval_env, budget, seed=seed)
+        log.write(int(model.num_timesteps), time.monotonic() - clock, result)
+
+        if result["passed"] and learned_at is None:
+            learned_at = int(model.num_timesteps)
+
+        print(
+            f"[check] {int(model.num_timesteps):,} steps: mean {result['mean_success']:.2f}, "
+            f"min {result['min_success']:.2f}" + (f", failing {', '.join(result['failing'])}" if result["failing"] else ", learned"),
+            flush=True,
+        )
+        _wandb_check(result, int(model.num_timesteps))
+        reason = budget.should_stop(int(model.num_timesteps), result["passed"])
+
+        if reason:
+            return {"learned_at": learned_at, "stop_reason": reason, "last_check": result}
+
+
+def _wandb_check(result, timesteps):
+    try:
+        import wandb
+    except ImportError:  # pragma: no cover
+        return
+
+    if wandb.run is not None:
+        values = {"check/mean_success": result["mean_success"], "check/min_success": result["min_success"], "check/passed": float(result["passed"])}
+        values.update({f"check/{course}": rate for course, rate in result["success_by_course"].items()})
+        wandb.log(values, step=timesteps)
 
 
 def train(args: argparse.Namespace) -> Path:
@@ -187,6 +261,7 @@ def train(args: argparse.Namespace) -> Path:
         "git": git_state(REPO_ROOT),
         "versions": package_versions(),
         "device_requested": args.device,
+        "adaptive": None if adaptive_budget(args) is None else adaptive_budget(args).describe(),
     }
     write_json(run_dir / "metadata.json", metadata)
 
@@ -272,9 +347,17 @@ def train(args: argparse.Namespace) -> Path:
 
     status = "failed"
     clock = time.monotonic()
+    budget = adaptive_budget(args)
+    adaptive_result: dict[str, Any] = {}
 
     try:
-        model.learn(total_timesteps=int(config["total_timesteps"]), callback=CallbackList(callbacks))
+        if budget is None:
+            model.learn(total_timesteps=int(config["total_timesteps"]), callback=CallbackList(callbacks))
+        else:
+            adaptive_result = train_adaptive(
+                model, CallbackList(callbacks), eval_env, budget, run_dir,
+                seed=int(eval_settings["seed"]) + 50_000, clock=clock,
+            )
         status = "completed"
     except KeyboardInterrupt:
         status = "interrupted"
@@ -310,6 +393,12 @@ def train(args: argparse.Namespace) -> Path:
             "finished_at": datetime.now().isoformat(timespec="seconds"),
             "videos": len(list((run_dir / "videos").rglob("*.mp4"))) if (run_dir / "videos").exists() else 0,
         }
+
+        if budget is not None:
+            summary["adaptive"] = budget.describe()
+            summary["learned_at"] = adaptive_result.get("learned_at")
+            summary["stop_reason"] = adaptive_result.get("stop_reason", status)
+            summary["last_check"] = adaptive_result.get("last_check")
         write_json(run_dir / "summary.json", summary)
         append_index(
             args.run_root,
