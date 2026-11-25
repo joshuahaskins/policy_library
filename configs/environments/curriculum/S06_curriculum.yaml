@@ -1,0 +1,14 @@
+# S06 curriculum: doorway 2.0 -> 1.6 -> 1.4 -> 1.2 m, easiest first. Train on this, evaluate on the
+# target (skills/S06_opening_narrow_v2.yaml) with train.py --eval-env (the experiment file does).
+meta: {id: S06_curriculum, version: 1}
+mixture:
+  sampling: curriculum
+  curriculum:
+    advance_at: 0.7   # move on when 70% of the last 20 episodes on this stage succeed
+    window: 20
+    review: 0.2       # 20% of episodes revisit an earlier stage
+  courses:
+    - {path: curriculum/S06_door_200.yaml}
+    - {path: curriculum/S06_door_160.yaml}
+    - {path: curriculum/S06_door_140.yaml}
+    - {path: skills/S06_opening_narrow_v2.yaml}

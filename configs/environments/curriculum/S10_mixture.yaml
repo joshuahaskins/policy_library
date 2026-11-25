@@ -1,0 +1,10 @@
+# S10 control for the curriculum: the same four widths (trench 0.2 -> 0.3 -> 0.4 -> 0.5 m), drawn
+# uniformly at random every episode, with no staging.
+meta: {id: S10_mixture, version: 1}
+mixture:
+  sampling: uniform
+  courses:
+    - {path: curriculum/S10_gap_020.yaml}
+    - {path: curriculum/S10_gap_030.yaml}
+    - {path: curriculum/S10_gap_040.yaml}
+    - {path: skills/S10_floor_gap_v2.yaml}

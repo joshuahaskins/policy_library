@@ -147,7 +147,9 @@ class GoalGridArena(composer.Arena):
 
             return
 
-        for index, rect in enumerate(layout_geometry.subtract_rects(outer, self._gap_rects_all)):
+        pieces = layout_geometry.partition_rects(outer, self._gap_rects_all)
+
+        for index, rect in enumerate(pieces.get(frozenset(), [])):
             pos, size = layout_geometry.rect_box(rect, -0.1, 0.0)
             self._floor_geoms.append(
                 self._mjcf_root.worldbody.add(
@@ -163,17 +165,30 @@ class GoalGridArena(composer.Arena):
 
         self._floor = self._floor_geoms[0]
 
-        for index, rect in enumerate(self._gap_rects_all):
-            pos, size = layout_geometry.rect_box(rect, -0.1, 0.0)
-            self._gap_fillers[rect] = self._mjcf_root.worldbody.add(
-                "geom",
-                name=f"gap_filler_{index:02d}",
-                type="box",
-                pos=pos,
-                size=size,
-                rgba=list(FLOOR_RGBA),
-                friction=[1.0, 0.005, 0.0001],
-            )
+        # Every patch of floor that some hosted course turns into trench gets
+        # a filler block, keyed by the trenches that cover it. Trenches of
+        # several widths in one place (a curriculum) nest, so a filler is
+        # removed only when one of *its* trenches is part of the episode.
+        filler_index = 0
+
+        for cover, rects in pieces.items():
+            if not cover:
+                continue
+
+            members = frozenset(self._gap_rects_all[k] for k in cover)
+
+            for rect in rects:
+                pos, size = layout_geometry.rect_box(rect, -0.1, 0.0)
+                self._gap_fillers[(members, rect)] = self._mjcf_root.worldbody.add(
+                    "geom",
+                    name=f"gap_filler_{filler_index:02d}",
+                    type="box",
+                    pos=pos,
+                    size=size,
+                    rgba=list(FLOOR_RGBA),
+                    friction=[1.0, 0.005, 0.0001],
+                )
+                filler_index += 1
 
         # The bottom of every trench. Touching it means the walker fell in.
         self._pit_depth = max(float(layout.gap_depth) for layout in self._layouts)
@@ -375,9 +390,9 @@ class GoalGridArena(composer.Arena):
         for obstacle, (_, height, geom) in self._obstacle_geoms.items():
             self._toggle(physics, geom, obstacle in self._active_obstacles, height / 2.0, OBSTACLE_RGBA)
 
-        for rect, geom in self._gap_fillers.items():
-            # The filler is present when the trench is NOT part of this course.
-            self._toggle(physics, geom, rect not in self._active_gaps, -0.05, FLOOR_RGBA)
+        for (members, _), geom in self._gap_fillers.items():
+            # Present unless one of the trenches covering it is in this course.
+            self._toggle(physics, geom, not (members & self._active_gaps), -0.05, FLOOR_RGBA)
 
         bound = physics.bind(self._goal_marker)
         size = np.array(bound.size, dtype=np.float64)
@@ -571,8 +586,14 @@ class GoalGridTask(MetricRunThroughCorridor):
         self._layouts = tuple(layouts or (config,))
         self._mixture_weights = self._resolve_mixture_weights(config, self._layouts)
         self._mixture_sampling = config.mixture_sampling
+        self._mixture_config = config
         self._round_robin = self._round_robin_order(self._mixture_weights)
         self._round_robin_index = 0
+        # Curriculum state (sampling: curriculum). Lives in the training
+        # environment, so it advances with the agent's own successes.
+        self._stage = 0
+        self._stage_history = deque(maxlen=max(1, int(config.curriculum_window)))
+        self._last_layout_index = None
         self._layout_index = 0
 
         # Rays, downward rays, then the two goal numbers. The wrapper reads
@@ -639,9 +660,41 @@ class GoalGridTask(MetricRunThroughCorridor):
 
         return tuple(order)
 
+    def _record_curriculum_outcome(self) -> None:
+        """Called at each reset: score the episode that just ended."""
+        previous = self._last_layout_index
+
+        if previous is None or previous != self._stage:
+            return
+
+        self._stage_history.append(bool(getattr(self, "_success", False)))
+        config = self._mixture_config
+        full = len(self._stage_history) == self._stage_history.maxlen
+
+        if (
+            full
+            and self._stage < len(self._layouts) - 1
+            and np.mean(self._stage_history) >= float(config.curriculum_advance_at)
+        ):
+            self._stage += 1
+            self._stage_history.clear()
+
     def _choose_layout(self, random_state) -> int:
         if len(self._layouts) == 1:
             return 0
+
+        if self._mixture_sampling == "curriculum":
+            self._record_curriculum_outcome()
+            review = float(self._mixture_config.curriculum_review)
+
+            if self._stage > 0 and random_state.uniform() < review:
+                index = int(random_state.randint(self._stage))
+            else:
+                index = self._stage
+
+            self._last_layout_index = index
+
+            return index
 
         if self._mixture_sampling == "uniform":
             weights = np.asarray(self._mixture_weights, dtype=np.float64)
@@ -1491,6 +1544,7 @@ class GoalGridTask(MetricRunThroughCorridor):
                 "waypoints_reached": int(self._waypoints_reached),
                 "waypoint_count": int(len(self._targets)),
                 "hold_steps_done": int(self._hold_count),
+                "curriculum_stage": int(self._stage) if self._mixture_sampling == "curriculum" else None,
                 "heading_error": self.heading_error(physics),
             }
         )

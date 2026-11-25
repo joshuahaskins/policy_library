@@ -664,3 +664,118 @@ def test_facing_reward_needs_a_facing_target(tmp_path):
 
     with pytest.raises(ValueError, match="facing_weight needs grid.facing"):
         load_course_config(path)
+
+
+# --- curriculum ------------------------------------------------------------------------
+
+
+REPO_CONFIGS = Path(__file__).resolve().parents[1] / "configs" / "environments"
+
+
+def test_partition_handles_nested_trenches():
+    outer = (-5.0, 5.0, -5.0, 5.0)
+    wide = (-2.5, 2.5, -0.25, 0.25)
+    narrow = (-2.5, 2.5, -0.15, 0.15)
+    pieces = course_layout.partition_rects(outer, [wide, narrow])
+
+    def area(rects):
+        return sum((r[1] - r[0]) * (r[3] - r[2]) for r in rects)
+
+    assert area(pieces[frozenset()]) == pytest.approx(100.0 - 5.0 * 0.5)
+    assert area(pieces[frozenset({0, 1})]) == pytest.approx(5.0 * 0.3)  # inside both
+    assert area(pieces[frozenset({0})]) == pytest.approx(5.0 * 0.2)     # the band only the wide one covers
+    assert course_layout.subtract_rects(outer, [wide, narrow]) == pieces[frozenset()]
+
+
+def test_mixture_of_trench_widths_opens_the_right_one():
+    env = make_environment(difficulty=str(REPO_CONFIGS / "curriculum" / "S10_mixture.yaml"), embodiment="ant", seed=0)
+    task = env._locomotion_task
+    seen = {}
+
+    for _ in range(40):
+        env.reset()
+        arena = task._arena
+        # Probe 0.12 m and 0.22 m off the trench centre line.
+        seen[task.course_id] = (arena.surface_height(0.0, 0.12) < 0, arena.surface_height(0.0, 0.22) < 0)
+
+        # Every filler is solid unless one of its trenches is this course's.
+        for (members, _), geom in arena._gap_fillers.items():
+            solid = env.physics.bind(geom).contype == 1
+            assert solid == (not (members & arena._active_gaps))
+
+    assert seen == {
+        "S10_gap_020": (False, False),
+        "S10_gap_030": (True, False),
+        "S10_gap_040": (True, False),
+        "S10_floor_gap_v2": (True, True),
+    }
+
+
+def test_mixture_of_door_widths_hosts_every_doorway():
+    env = make_environment(difficulty=str(REPO_CONFIGS / "curriculum" / "S06_mixture.yaml"), embodiment="ant", seed=0)
+    task = env._locomotion_task
+    widths = {}
+
+    for _ in range(40):
+        env.reset()
+        doors = task._arena._active_doors
+        assert len(doors) == 1
+        widths[task.course_id] = next(iter(doors))[1]
+
+    assert widths == {"S06_door_200": 2.0, "S06_door_160": 1.6, "S06_door_140": 1.4, "S06_opening_narrow_v2": 1.2}
+
+
+def _run_curriculum(env, outcomes):
+    task = env._locomotion_task
+    stages = []
+
+    for success in outcomes:
+        env.reset()
+        stages.append((task._stage, task.course_id))
+        task._success = success
+
+    return stages
+
+
+def test_curriculum_advances_on_success_and_holds_on_failure():
+    path = str(REPO_CONFIGS / "curriculum" / "S06_curriculum.yaml")
+    config = load_course_config(path)
+
+    assert config.mixture_sampling == "curriculum"
+    assert (config.curriculum_advance_at, config.curriculum_window, config.curriculum_review) == (0.7, 20, 0.2)
+
+    env = make_environment(difficulty=path, embodiment="ant", seed=0)
+    stages = _run_curriculum(env, [False] * 30)
+    assert {s for s, _ in stages} == {0}
+    assert {c for _, c in stages} == {"S06_door_200"}
+
+    env = make_environment(difficulty=path, embodiment="ant", seed=0)
+    stages = _run_curriculum(env, [True] * 200)
+    # 20 successes on a stage, then the next one starts.
+    assert stages[19][0] == 0 and stages[20][0] == 1
+    assert stages[-1][0] == 3
+    final = [c for s, c in stages if s == 3]
+    # On the last stage, ~20% of episodes revisit an earlier one.
+    assert 0.05 < sum(c != "S06_opening_narrow_v2" for c in final) / len(final) < 0.4
+
+    metrics = env._locomotion_task.get_metrics(env.physics)
+    assert metrics["curriculum_stage"] == 3
+
+
+def test_curriculum_settings_are_validated(tmp_path):
+    bad = tmp_path / "bad.yaml"
+    bad.write_text(
+        "mixture:\n  sampling: uniform\n  curriculum: {window: 5}\n  courses:\n"
+        f"    - {{path: {REPO_CONFIGS / 'curriculum' / 'S06_door_200.yaml'}}}\n"
+    )
+
+    with pytest.raises(ValueError, match="need sampling: curriculum"):
+        load_course_config(str(bad))
+
+    bad.write_text(
+        "mixture:\n  sampling: curriculum\n  curriculum: {advance_at: 1.5}\n  courses:\n"
+        f"    - {{path: {REPO_CONFIGS / 'curriculum' / 'S06_door_200.yaml'}}}\n"
+    )
+
+    with pytest.raises(ValueError, match="advance_at"):
+        load_course_config(str(bad))

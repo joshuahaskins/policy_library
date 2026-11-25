@@ -1,0 +1,14 @@
+# S10 curriculum: trench 0.2 -> 0.3 -> 0.4 -> 0.5 m, easiest first. Train on this, evaluate on the
+# target (skills/S10_floor_gap_v2.yaml) with train.py --eval-env (the experiment file does).
+meta: {id: S10_curriculum, version: 1}
+mixture:
+  sampling: curriculum
+  curriculum:
+    advance_at: 0.7   # move on when 70% of the last 20 episodes on this stage succeed
+    window: 20
+    review: 0.2       # 20% of episodes revisit an earlier stage
+  courses:
+    - {path: curriculum/S10_gap_020.yaml}
+    - {path: curriculum/S10_gap_030.yaml}
+    - {path: curriculum/S10_gap_040.yaml}
+    - {path: skills/S10_floor_gap_v2.yaml}

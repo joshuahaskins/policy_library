@@ -1,0 +1,64 @@
+# Curriculum stage: S06 doorway 2.0 m (target 1.2 m)
+# Generated from S06_opening_narrow_v2.yaml; only the meta block and the width differ.
+# Source: docs/skills.md (S06).
+# v2 of S06_opening_narrow (v1 results stay under that name). Change: no early termination on body-floor contact, so squeezing attempts can play out; trained 1M steps.
+
+meta:
+  id: S06_door_200
+  version: 2
+  skill: opening_narrow_curriculum
+  description: "ant reaches the goal through a centered, 1.2 m wide opening."
+
+start:
+  cell: [0, 0]
+  heading: toward_goal
+  position_jitter: 0.5
+  heading_jitter: 15.0
+
+grid:
+  cell_size: 5.0
+  grid_size: 5
+  wall_height: 3.0
+  walls: none
+  closed_walls:
+    - [[-2, 1], [-2, 2]]
+    - [[-1, 1], [-1, 2]]
+    - [[1, 1], [1, 2]]
+    - [[2, 1], [2, 2]]
+  removed_walls: []
+  openings:
+    - segment: [[0, 1], [0, 2]]
+      width: 2.0
+      offset: 0.0
+  obstacles: []
+  floor_gaps: []
+  route_waypoints: false
+  goal_radius: 0.5
+  hold_steps: 5
+  goal_encoding: egocentric
+  shaping_weight: 0.0
+  shaping_gamma: 0.99
+  fixed_goal: [0, 2]
+  waypoints: []
+
+sensors:
+  ray_count: 16
+  ray_length: 5.0
+  down_ray_count: 8
+  down_ray_radii: [1.0, 1.5]
+  down_ray_length: 2.0
+  frame: body
+
+reward:
+  mode: dense
+  target_velocity: 3.0
+  finish_bonus: 10.0
+
+termination:
+  fall_height: -0.75
+  nonfoot_contact: false     # v2: stumbles no longer end the episode
+  max_episode_seconds: 25.0
+
+simulation:
+  physics_timestep: 0.005
+  control_timestep: 0.025

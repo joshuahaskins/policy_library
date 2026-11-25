@@ -1,0 +1,30 @@
+# Curriculum study for the two skills plain training could not learn
+# reliably (S06 narrow opening, S10 floor gap). Compares, on the same target
+# course and the same 1M-step budget:
+#   skills/*_v2      fixed target course   (already run, phase: skills)
+#   *_mixture        all widths, uniformly mixed
+#   *_curriculum     widths in order, moving on at 70% success
+# Every run is evaluated on the target course (eval_env), so final_eval_success
+# is directly comparable with the v2 runs.
+#
+#   python scripts/launch.py --experiment configs/experiments/curriculum.yaml suite --algorithm all --gpus ... --runs-per-gpu ...
+
+name: curriculum
+phase: curriculum
+embodiment: ant
+algorithms: [sac, td3, ddpg]
+seeds: [0, 1, 2]
+
+wandb:
+  project: skill-library
+  entity: null
+  mode: online
+
+total_timesteps: 1000000
+set: []
+
+tasks:
+  - {task: S06_curriculum, env: curriculum/S06_curriculum, eval_env: skills/S06_opening_narrow_v2}
+  - {task: S06_mixture, env: curriculum/S06_mixture, eval_env: skills/S06_opening_narrow_v2}
+  - {task: S10_curriculum, env: curriculum/S10_curriculum, eval_env: skills/S10_floor_gap_v2}
+  - {task: S10_mixture, env: curriculum/S10_mixture, eval_env: skills/S10_floor_gap_v2}

@@ -233,3 +233,29 @@ def test_video_keys_are_validated():
 
     with pytest.raises(ValueError, match="Unknown video keys"):
         algorithms.load_algorithm_config("sac", overrides={"video": {"every": 3}})
+
+
+def test_eval_env_is_passed_through_and_used(tmp_path):
+    from goal_grid_env.training.train import main as train
+
+    path = experiment_file(tmp_path, tasks=[("a", "skills/A")])
+    text = path.read_text().replace("  - {task: a, env: skills/A}", "  - {task: a, env: skills/A, eval_env: skills/B}")
+    path.write_text(text)
+    experiment = launch.load_experiment(path)
+    job = launch.build_jobs(experiment, algorithm="sac", seeds=[0])[0]
+
+    assert "--eval-env skills/B" in " ".join(launch.train_command(job, experiment, run_root=tmp_path, device="cpu"))
+
+    # Train on one course, evaluate on another.
+    train_on = short_course(tmp_path, "corridor", 0.5)
+    evaluate_on = short_course(tmp_path, "hold", 0.5)
+    run_dir = train([
+        "--env", str(train_on), "--eval-env", str(evaluate_on), "--algorithm", "td3", "--seed", "0",
+        "--phase", "dev", "--run-root", str(tmp_path / "runs"), "--total-timesteps", "40", "--device", "cpu",
+        "--set", "learning_starts=20", "--set", "batch_size=8", "--set", "net_arch={pi: [8], qf: [8]}",
+        "--set", "eval.every_steps=40", "--set", "eval.episodes=1", "--set", "checkpoint_every_steps=0",
+        "--set", "video.train_every_episodes=0", "--set", "video.eval_every=0", "--set", "video.final_episodes=0",
+    ])
+    metadata = json.loads((run_dir / "metadata.json").read_text())
+
+    assert metadata["eval_env"] == str(evaluate_on)

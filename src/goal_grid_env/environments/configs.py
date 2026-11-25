@@ -62,7 +62,7 @@ EMBODIMENT_CONFIG_DIR = (
 REWARD_MODES = ("sparse", "dense")
 TURN_DIRECTIONS = ("left", "right")
 GRID_WALL_PRESETS = ("plus", "corner", "open", "random", "none")
-MIXTURE_SAMPLING = ("round_robin", "uniform")
+MIXTURE_SAMPLING = ("round_robin", "uniform", "curriculum")
 GOAL_SETS = ("cardinal", "diagonal", "all")
 GOAL_ENCODINGS = ("absolute", "egocentric")
 
@@ -306,6 +306,12 @@ class CourseConfig:
     # generalist mixture: ((course file, weight), ...)
     mixture: tuple[tuple[str, float], ...] = ()
     mixture_sampling: str = "round_robin"
+    # sampling: curriculum -- courses are stages, easiest first. Move on when
+    # the last `window` episodes of the current stage reach `advance_at`
+    # success; a `review` share of episodes revisits earlier stages.
+    curriculum_advance_at: float = 0.7
+    curriculum_window: int = 20
+    curriculum_review: float = 0.2
     source_path: str | None = None
 
 
@@ -526,11 +532,32 @@ def _load_mixture(data: dict[str, Any], path: Path) -> CourseConfig:
     if not isinstance(mixture, dict):
         raise ValueError("Invalid 'mixture' section.")
 
-    course_fields.check_keys(mixture, {"sampling", "courses"}, "mixture")
+    course_fields.check_keys(mixture, {"sampling", "courses", "curriculum"}, "mixture")
     sampling = str(mixture.get("sampling", "round_robin"))
 
     if sampling not in MIXTURE_SAMPLING:
         raise ValueError(f"mixture.sampling must be one of {MIXTURE_SAMPLING}.")
+
+    curriculum = mixture.get("curriculum") or {}
+
+    if curriculum and sampling != "curriculum":
+        raise ValueError("mixture.curriculum settings need sampling: curriculum.")
+
+    course_fields.check_keys(curriculum, {"advance_at", "window", "review"}, "mixture.curriculum")
+    curriculum_fields = {
+        "curriculum_advance_at": float(curriculum.get("advance_at", 0.7)),
+        "curriculum_window": int(curriculum.get("window", 20)),
+        "curriculum_review": float(curriculum.get("review", 0.2)),
+    }
+
+    if not 0.0 < curriculum_fields["curriculum_advance_at"] <= 1.0:
+        raise ValueError("mixture.curriculum.advance_at must be in (0, 1].")
+
+    if curriculum_fields["curriculum_window"] < 1:
+        raise ValueError("mixture.curriculum.window must be at least 1.")
+
+    if not 0.0 <= curriculum_fields["curriculum_review"] < 1.0:
+        raise ValueError("mixture.curriculum.review must be in [0, 1).")
 
     entries = []
 
@@ -565,6 +592,7 @@ def _load_mixture(data: dict[str, Any], path: Path) -> CourseConfig:
         layouts[0],
         mixture=tuple(entries),
         mixture_sampling=sampling,
+        **curriculum_fields,
         source_path=str(path),
         course_id=meta.get("course_id") or path.stem,
         course_version=meta.get("course_version"),

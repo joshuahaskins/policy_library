@@ -79,6 +79,12 @@ mixture:
     - {path: skills/S02_straight_corridor.yaml, weight: 1}
 ```
 
+`sampling: curriculum` treats the listed courses as stages, easiest first: training
+moves to the next stage once `advance_at` of the last `window` episodes on the current one
+succeed, and a `review` share of episodes revisits earlier stages (see
+`configs/environments/curriculum/`). Train such a course with `--eval-env <target course>`
+so evaluation measures the skill you actually want; experiment files take `eval_env` per task.
+
 One environment hosts every listed course and switches walls, doorways, obstacles
 and trenches per episode; each episode reports its `course_id`, and evaluation
 reports success per course. Mixed courses must share grid size, cell size, sensors,

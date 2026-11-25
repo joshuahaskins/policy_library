@@ -1,0 +1,10 @@
+# S06 control for the curriculum: the same four widths (doorway 2.0 -> 1.6 -> 1.4 -> 1.2 m), drawn
+# uniformly at random every episode, with no staging.
+meta: {id: S06_mixture, version: 1}
+mixture:
+  sampling: uniform
+  courses:
+    - {path: curriculum/S06_door_200.yaml}
+    - {path: curriculum/S06_door_160.yaml}
+    - {path: curriculum/S06_door_140.yaml}
+    - {path: skills/S06_opening_narrow_v2.yaml}

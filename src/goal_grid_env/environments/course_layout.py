@@ -113,12 +113,18 @@ def rect_box(rect: Rect, z_min: float, z_max: float):
     )
 
 
-def subtract_rects(outer: Rect, holes) -> list[Rect]:
-    """Cover ``outer`` minus ``holes`` with a few non-overlapping rectangles.
+def partition_rects(outer: Rect, holes) -> dict[frozenset, list[Rect]]:
+    """Split ``outer`` into non-overlapping rectangles, grouped by which holes
+    cover them.
 
-    Coordinate compression on the hole edges, then each row's free cells are
-    merged into runs and identical runs in consecutive rows are merged
-    vertically. A handful of trenches gives a handful of tiles.
+    The key is the set of indices (into ``holes``) whose rectangle contains
+    the piece; the empty set is plain floor. Overlapping holes -- the same
+    trench at several widths, as in a curriculum -- come out as nested bands,
+    each of which can be filled or opened on its own.
+
+    Coordinate compression on the hole edges, then each row's cells with the
+    same cover are merged into runs, and identical runs in consecutive rows
+    are merged vertically. A handful of trenches gives a handful of pieces.
     """
     x0, x1, y0, y1 = outer
     clipped = []
@@ -126,58 +132,59 @@ def subtract_rects(outer: Rect, holes) -> list[Rect]:
     for hx0, hx1, hy0, hy1 in holes:
         hx0, hx1 = max(hx0, x0), min(hx1, x1)
         hy0, hy1 = max(hy0, y0), min(hy1, y1)
+        clipped.append((hx0, hx1, hy0, hy1) if hx1 > hx0 and hy1 > hy0 else None)
 
-        if hx1 > hx0 and hy1 > hy0:
-            clipped.append((hx0, hx1, hy0, hy1))
+    live = [h for h in clipped if h is not None]
 
-    if not clipped:
-        return [outer]
+    if not live:
+        return {frozenset(): [outer]}
 
-    xs = sorted({x0, x1, *[v for h in clipped for v in h[:2]]})
-    ys = sorted({y0, y1, *[v for h in clipped for v in h[2:]]})
+    xs = sorted({x0, x1, *[v for h in live for v in h[:2]]})
+    ys = sorted({y0, y1, *[v for h in live for v in h[2:]]})
 
-    def free(i, j):
+    def cover(i, j):
         mx = (xs[i] + xs[i + 1]) / 2.0
         my = (ys[j] + ys[j + 1]) / 2.0
 
-        return not any(h[0] <= mx <= h[1] and h[2] <= my <= h[3] for h in clipped)
+        return frozenset(
+            k for k, h in enumerate(clipped)
+            if h is not None and h[0] <= mx <= h[1] and h[2] <= my <= h[3]
+        )
 
-    rows = []
+    pieces: dict[frozenset, list[Rect]] = {}
+    open_runs: dict[tuple, float] = {}
 
     for j in range(len(ys) - 1):
         runs = []
         i = 0
 
         while i < len(xs) - 1:
-            if free(i, j):
-                start = i
+            label = cover(i, j)
+            start = i
 
-                while i < len(xs) - 1 and free(i, j):
-                    i += 1
-
-                runs.append((xs[start], xs[i]))
-            else:
+            while i < len(xs) - 1 and cover(i, j) == label:
                 i += 1
 
-        rows.append(runs)
+            runs.append((xs[start], xs[i], label))
 
-    tiles: list[Rect] = []
-    open_runs: dict[tuple[float, float], float] = {}
-
-    for j, runs in enumerate(rows):
         current = set(runs)
 
         for run in list(open_runs):
             if run not in current:
-                tiles.append((run[0], run[1], open_runs.pop(run), ys[j]))
+                pieces.setdefault(run[2], []).append((run[0], run[1], open_runs.pop(run), ys[j]))
 
         for run in runs:
             open_runs.setdefault(run, ys[j])
 
     for run, start in open_runs.items():
-        tiles.append((run[0], run[1], start, ys[-1]))
+        pieces.setdefault(run[2], []).append((run[0], run[1], start, ys[-1]))
 
-    return tiles
+    return pieces
+
+
+def subtract_rects(outer: Rect, holes) -> list[Rect]:
+    """Cover ``outer`` minus ``holes`` with a few non-overlapping rectangles."""
+    return partition_rects(outer, holes).get(frozenset(), [])
 
 
 def point_in_rect(x: float, y: float, rect: Rect, margin: float = 0.0) -> bool:

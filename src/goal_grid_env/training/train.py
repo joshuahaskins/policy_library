@@ -82,6 +82,11 @@ def _merge_nested(config: dict[str, Any], overrides: dict[str, Any]) -> dict[str
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--env", required=True, help="Course name (grid_plus, skills/S01_straight_open) or path to a course YAML.")
+    parser.add_argument(
+        "--eval-env",
+        default=None,
+        help="Course to evaluate on, if not the training course: e.g. the target course of a curriculum or mixture. Default: --env.",
+    )
     parser.add_argument("--algorithm", required=True, choices=algorithms.ALGORITHMS)
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--embodiment", default="ant")
@@ -172,6 +177,7 @@ def train(args: argparse.Namespace) -> Path:
         "task": task,
         "method": args.method,
         "env": args.env,
+        "eval_env": args.eval_env or args.env,
         "course_file": str(course_path) if course_path else None,
         "embodiment": args.embodiment,
         "seed": args.seed,
@@ -225,7 +231,11 @@ def train(args: argparse.Namespace) -> Path:
         env = train_recorder
 
     eval_settings = config["eval"]
-    eval_env = make_gym_environment(difficulty=args.env, embodiment=args.embodiment, seed=int(eval_settings["seed"]))
+    eval_env = make_gym_environment(
+        difficulty=args.eval_env or args.env,
+        embodiment=args.embodiment,
+        seed=int(eval_settings["seed"]),
+    )
     eval_recorder = None
 
     if int(video.get("eval_every", 0)) > 0 or int(video.get("final_episodes", 0)) > 0:

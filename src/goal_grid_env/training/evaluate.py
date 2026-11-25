@@ -52,7 +52,8 @@ def evaluate(args: argparse.Namespace) -> Path:
 
     run_dir = Path(args.run_dir)
     metadata = json.loads((run_dir / "metadata.json").read_text(encoding="utf-8"))
-    env_name = args.env or metadata["env"]
+    # Default: the course the run was evaluated on during training.
+    env_name = args.env or metadata.get("eval_env") or metadata["env"]
     seed = args.seed
 
     if seed is None:
@@ -101,7 +102,7 @@ def evaluate(args: argparse.Namespace) -> Path:
                 "command": exact_command([getattr(args, "script", "scripts/evaluate.py"), *getattr(args, "argv", [])]),
                 "checkpoint": str(path),
                 "env": env_name,
-                "zero_shot": env_name != metadata["env"],
+                "zero_shot": env_name not in (metadata["env"], metadata.get("eval_env")),
                 "trained_on": metadata["env"],
                 "algorithm": metadata["algorithm"],
                 "seed": seed,

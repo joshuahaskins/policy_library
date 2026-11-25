@@ -34,6 +34,7 @@ INFO_KEYS = (
     "start_j",
     "waypoints_reached",
     "waypoint_count",
+    "curriculum_stage",
     "heading_error",
     "episode_seconds",
 )
