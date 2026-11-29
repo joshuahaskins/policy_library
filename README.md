@@ -200,6 +200,19 @@ run's media panel. Change it per batch with e.g. `--set video.train_every_episod
 film a finished run with `scripts/evaluate.py <run> --video-episodes 5`. On a headless
 server rendering needs `MUJOCO_GL=egl` (the launcher sets it).
 
+## Sharing results
+
+`python scripts/package_results.py` bundles every run under `runs/` into one
+`results/skill_library_results_<date>.tar.gz` for people without access to the server:
+merged tables (`tables/runs.csv`, `summary.csv`, `episodes.csv`, `evals.csv`,
+`checks.csv`), each run's metadata, summary, course and raw metrics, its
+`checkpoints/final.zip`, its final-evaluation videos and its last training video, plus
+`configs/` and `docs/`. A README inside explains the tables. `--dry-run` lists the runs
+and sizes first; `--no-checkpoints`, `--no-videos`, `--train-videos N` and
+`--phases skills,generalist` trim it. Runs are flagged `latest` (newest completed
+repeat) and `current` (a course version the library uses; the list is `CURRENT` in
+`training/package.py`).
+
 ## Tests
 
 ```bash
