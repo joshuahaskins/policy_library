@@ -105,6 +105,20 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--task", default=None, help="Name used in the run path and index. Default: the course name.")
     parser.add_argument("--method", default="scratch", choices=METHODS)
     parser.add_argument("--total-timesteps", type=int, default=None, help="Override total_timesteps.")
+    library = parser.add_argument_group(
+        "library and fine-tuning",
+        "--method library_learner / library_select choose among the frozen skills each step (training/library_training.py); "
+        "--init-from starts from an existing policy instead of from scratch.",
+    )
+    library.add_argument("--library-seed", type=int, default=None, help="Seed of the skill runs to use (default: --seed).")
+    library.add_argument("--library-algorithm", default=None, choices=algorithms.ALGORITHMS,
+                         help="Algorithm of the skill runs (default: --algorithm).")
+    library.add_argument("--library-run-root", type=Path, default=None, help="Where the skill runs are (default: --run-root).")
+    library.add_argument("--select-epsilon", type=float, default=0.1,
+                         help="Chance per step that a random candidate acts instead of the critic's choice.")
+    library.add_argument("--init-from", default=None,
+                         help="Start from this policy: a .zip, or generalist_best / generalist_final (the G_all_skills run "
+                         "of the same algorithm and seed). Its network shape is kept; the replay buffer starts empty.")
     adaptive = parser.add_argument_group(
         "adaptive budget",
         "Train until learned instead of for a fixed step count (see training/adaptive.py). "
@@ -263,6 +277,7 @@ def args_for_resume(cli: argparse.Namespace) -> tuple[argparse.Namespace, dict[s
     args = argparse.Namespace(**saved)
     args.run_root = Path(saved["run_root"])
     args.algorithm_config_dir = Path(saved["algorithm_config_dir"]) if saved.get("algorithm_config_dir") else None
+    args.library_run_root = Path(saved["library_run_root"]) if saved.get("library_run_root") else None
     args.device = cli.device
     args.verbose = cli.verbose
     args.resume = run_dir
@@ -340,7 +355,7 @@ def _set_up_resume(args: argparse.Namespace, metadata: dict[str, Any]):
     if course != metadata.get("course_config"):
         print(f"[resume] warning: {args.env} has changed since the run started; using the current file.", flush=True)
 
-    for name in ("monitor.csv", "eval.csv", "checks.csv"):
+    for name in ("monitor.csv", "eval.csv", "checks.csv", "selection.csv"):
         resume.trim_csv(run_dir / "metrics" / name, int(state["timesteps"]))
 
     metadata.setdefault("resumes", []).append(
@@ -385,6 +400,52 @@ def _start_wandb(args, task, run_dir, metadata):
     write_json(run_dir / "metadata.json", metadata)
 
     return run
+
+
+LIBRARY_METHODS = ("library_learner", "library_select")
+
+
+def _initial_model(args, config, env):
+    """A model loaded from --init-from, set up to train on this task."""
+    from .zero_shot import generalist_checkpoint
+
+    if args.init_from in ("generalist_best", "generalist_final"):
+        run, path, steps = generalist_checkpoint(args.run_root, args.algorithm, args.seed, args.init_from.removeprefix("generalist_"))
+        source = {"from": args.init_from, "run": run["run_id"], "checkpoint": path.name, "checkpoint_timesteps": steps}
+    else:
+        path = Path(args.init_from)
+        source = {"from": str(path)}
+
+    model = algorithms.model_class(args.algorithm).load(path, env=env, device=args.device)
+    model.verbose = args.verbose
+    model.learning_starts = int(config["learning_starts"])
+    model.set_random_seed(args.seed)
+    source["net_arch"] = model.policy_kwargs.get("net_arch")
+
+    return model, source
+
+
+def _attach_library(args, model, run_dir, metadata, *, resumed: bool):
+    from . import library
+    from .library_training import SelectionLogger, attach_library
+
+    skills = library.load_skills(
+        args.library_run_root or args.run_root,
+        args.library_algorithm or args.algorithm,
+        args.seed if args.library_seed is None else args.library_seed,
+        device=args.device,
+    )
+    attach_library(model, skills, learner=args.method == "library_learner", epsilon=args.select_epsilon)
+
+    if not resumed:
+        metadata["library"] = {
+            "skills": {skill.name: skill.run_id for skill in skills},
+            "learner": args.method == "library_learner",
+            "select_epsilon": args.select_epsilon,
+        }
+        write_json(run_dir / "metadata.json", metadata)
+
+    return SelectionLogger(run_dir / "metrics" / "selection.csv", model.candidate_names, append=resumed)
 
 
 def train(args: argparse.Namespace) -> Path:
@@ -441,7 +502,11 @@ def train(args: argparse.Namespace) -> Path:
         eval_recorder = recorder_from_config(eval_env, run_dir / "videos" / "eval", "eval", video, wandb_key="video/eval")
         eval_env = eval_recorder
 
-    if state is None:
+    if state is None and getattr(args, "init_from", None):
+        model, source = _initial_model(args, config, env)
+        metadata["init_from"] = source
+        write_json(run_dir / "metadata.json", metadata)
+    elif state is None:
         model = algorithms.build_model(config, env, seed=args.seed, device=args.device, verbose=args.verbose)
     else:
         model = resume.load_model(run_dir, algorithms.model_class(args.algorithm), env, args.device)
@@ -449,6 +514,11 @@ def train(args: argparse.Namespace) -> Path:
         model.set_random_seed(env_seed)
         # Start a fresh episode rather than continue the saved one.
         model._last_obs = None
+
+    selection_logger = None
+
+    if args.method in LIBRARY_METHODS:
+        selection_logger = _attach_library(args, model, run_dir, metadata, resumed=state is not None)
 
     target = config["target_success"]
     logger = EpisodeLogger(run_dir / "metrics" / "monitor.csv", window=int(target["window"]))
@@ -468,6 +538,9 @@ def train(args: argparse.Namespace) -> Path:
 
     if state is not None:
         logger.restore(state["logger"])
+
+        if selection_logger is not None:
+            selection_logger._episode = logger.episodes
         evaluator.restore(state["evaluator"])
         progress = dict(state.get("adaptive") or {})
         previous_wall = float(state.get("wall_seconds", 0.0))
@@ -499,6 +572,9 @@ def train(args: argparse.Namespace) -> Path:
         saved_at["timesteps"] = int(model.num_timesteps)
 
     callbacks = [logger, evaluator]
+
+    if selection_logger is not None:
+        callbacks.append(selection_logger)
 
     if train_recorder is not None:
         callbacks.append(RecorderClock(train_recorder))

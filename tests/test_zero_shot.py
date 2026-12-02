@@ -131,3 +131,92 @@ def test_oracle_turns_and_corridors_on_h01():
     # H01: bottom corridor heading east, the route turns left at (2, -2).
     assert oracle_at("H01_L01_01", (1, -2), 0, (2, 2)) == "S03"
     assert oracle_at("H01_L01_01", (-1, -2), 0, (2, 2)) == "S02"
+
+
+# --- library + learner training ---------------------------------------------------
+
+
+def _train(root, tmp, *extra, algorithm="td3", steps="80"):
+    from goal_grid_env.training.train import main
+
+    course = short(HARD / "H01_L01_01_wp.yaml", tmp / "H01_wp_train.yaml", 0.5)
+    args = ["--env", str(course), "--phase", "hard", "--run-root", str(root), "--total-timesteps", steps, *TINY, *extra]
+    args[args.index("--algorithm") + 1] = algorithm
+
+    return main(args)
+
+
+@pytest.mark.parametrize("algorithm,method", [("sac", "library_learner"), ("ddpg", "library_select"), ("td3", "library_learner")])
+def test_library_training_each_algorithm(run_root, algorithm, method):
+    root, tmp = run_root
+    run_dir = _train(root, tmp, "--method", method, "--task", f"lib_{algorithm}_{method}", "--library-algorithm", "td3",
+                     algorithm=algorithm)
+
+    summary = json.loads((run_dir / "summary.json").read_text())
+    assert summary["status"] == "completed" and summary["timesteps"] == 80
+
+    rows = list(csv.DictReader((run_dir / "metrics" / "selection.csv").open()))
+    shares = [k for k in rows[0] if k.startswith("share_")]
+    assert len(shares) == (12 if method == "library_learner" else 11) and rows
+    assert ("share_learner" in shares) == (method == "library_learner")
+    assert all(abs(sum(float(r[k]) for k in shares) - 1.0) < 1e-3 for r in rows)
+
+    metadata = json.loads((run_dir / "metadata.json").read_text())
+    assert set(metadata["library"]["skills"]) == set(library.SKILLS)
+
+    # The saved model is the plain algorithm: no skills inside, loads with the stock class.
+    from goal_grid_env.training import algorithms
+
+    model = algorithms.model_class(algorithm).load(run_dir / "checkpoints" / "final.zip", device="cpu")
+    assert not hasattr(model, "_library_skills") or not model._library_skills
+
+
+def test_library_predict_and_resume(run_root, monkeypatch):
+    from goal_grid_env.training import callbacks
+    from goal_grid_env.training.train import main
+
+    root, tmp = run_root
+    original = callbacks.EpisodeLogger._on_step
+
+    def crash(self):
+        if self.num_timesteps >= 60:
+            raise RuntimeError("simulated crash")
+
+        return original(self)
+
+    monkeypatch.setattr(callbacks.EpisodeLogger, "_on_step", crash)
+
+    with pytest.raises(RuntimeError):
+        _train(root, tmp, "--method", "library_learner", "--task", "lib_resume", "--set", "resume_every_steps=40")
+
+    monkeypatch.setattr(callbacks.EpisodeLogger, "_on_step", original)
+    (run_dir,) = [p.parent for p in (root / "hard" / "td3" / "lib_resume").rglob("metadata.json")]
+    main(["--resume", str(run_dir), "--device", "cpu"])
+
+    summary = json.loads((run_dir / "summary.json").read_text())
+    assert summary["status"] == "completed" and summary["resumes"] == 1
+    episodes = [int(r["episode"]) for r in csv.DictReader((run_dir / "metrics" / "selection.csv").open())]
+    assert episodes == sorted(episodes)
+
+
+def test_init_from_generalist(run_root):
+    root, tmp = run_root
+    run_dir = _train(root, tmp, "--method", "generalist", "--task", "gen_ft", "--init-from", "generalist_best")
+
+    metadata = json.loads((run_dir / "metadata.json").read_text())
+    assert metadata["init_from"]["checkpoint"].startswith("check_")
+    assert json.loads((run_dir / "summary.json").read_text())["status"] == "completed"
+
+
+def test_hard_experiment_commands():
+    from goal_grid_env.training import launch
+
+    experiment = launch.load_experiment(REPO / "configs" / "experiments" / "hard.yaml")
+    jobs = {j.task: j for j in launch.build_jobs(experiment, algorithm="all")}
+
+    assert {j.algorithm for j in jobs.values()} == {"td3"}
+    learner = launch.train_command(jobs["H01_wp__library_learner"], experiment, run_root=Path("runs"), device="cuda")
+    finetune = launch.train_command(jobs["H05__generalist_ft"], experiment, run_root=Path("runs"), device="cuda")
+
+    assert learner[learner.index("--method") + 1] == "library_learner"
+    assert finetune[finetune.index("--init-from") + 1] == "generalist_best"

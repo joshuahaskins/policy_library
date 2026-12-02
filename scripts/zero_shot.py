@@ -7,7 +7,12 @@
 See goal_grid_env/training/zero_shot.py for the methods and outputs.
 """
 
-from goal_grid_env.training.zero_shot import main
+import os
+
+# Headless rendering for the videos; must be set before MuJoCo is imported.
+os.environ.setdefault("MUJOCO_GL", "egl")
+
+from goal_grid_env.training.zero_shot import main  # noqa: E402
 
 if __name__ == "__main__":
     main()

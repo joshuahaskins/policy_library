@@ -309,7 +309,10 @@ def suite(args) -> int:
 
         return 0
 
-    env = {**os.environ, "CUDA_VISIBLE_DEVICES": "", "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
+    # Headless rendering for the videos, as the training launcher does. The
+    # policies run on CPU (--device cpu); the GPUs stay visible because EGL
+    # rendering may need one.
+    env = {"MUJOCO_GL": "egl", **os.environ, "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}
     log_dir = Path(args.run_root) / "zero_shot" / "_logs"
     log_dir.mkdir(parents=True, exist_ok=True)
 

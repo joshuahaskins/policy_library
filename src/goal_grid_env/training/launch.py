@@ -62,7 +62,10 @@ def load_experiment(path: Path) -> dict[str, Any]:
         if not isinstance(task, dict) or "task" not in task or "env" not in task:
             raise ValueError(f"Each task in {path} needs 'task' and 'env'.")
 
-        extra = set(task) - {"task", "env", "eval_env", "total_timesteps", "set", "adaptive"}
+        extra = set(task) - {"task", "env", "eval_env", "total_timesteps", "set", "adaptive", "method", "args"}
+
+        if not isinstance(task.get("args", []), list):
+            raise ValueError(f"Task {task.get('task')}: args must be a list of command-line words.")
 
         if "adaptive" in task:
             unknown = set(task["adaptive"] or {}) - {"min", "check_every", "max", "threshold", "thresholds", "episodes_per_course"}
@@ -103,6 +106,9 @@ class Job:
     overrides: list[str] = field(default_factory=list)
     eval_env: str | None = None
     adaptive: dict | None = None
+    method: str | None = None
+    # extra train.py arguments, e.g. ["--init-from", "generalist_best"]
+    args: list[str] = field(default_factory=list)
     # an unfinished run folder to continue instead of starting afresh
     resume: str | None = None
     # filled in when it runs
@@ -170,6 +176,8 @@ def build_jobs(experiment, *, algorithm: str, tasks=None, seeds=None) -> list[Jo
                         overrides=[*experiment.get("set", []), *task.get("set", [])],
                         eval_env=task.get("eval_env"),
                         adaptive=task.get("adaptive"),
+                        method=task.get("method"),
+                        args=[str(a) for a in task.get("args", [])],
                     )
                 )
 
@@ -254,6 +262,11 @@ def train_command(job: Job, experiment, *, run_root: Path, device: str, extra_se
 
     if job.total_timesteps:
         command += ["--total-timesteps", str(int(job.total_timesteps))]
+
+    if job.method:
+        command += ["--method", job.method]
+
+    command += job.args
 
     if job.eval_env:
         command += ["--eval-env", job.eval_env]

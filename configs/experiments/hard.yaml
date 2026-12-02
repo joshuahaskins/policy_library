@@ -1,0 +1,49 @@
+# Training on the hard courses (sparse reward), per method, same budget:
+#   scratch          a fresh policy
+#   library_learner  frozen skills + a learner, the task critic picks each step
+#   library_select   frozen skills only, the task critic learns which to use
+#   generalist_ft    the generalist's best checkpoint, fine-tuned
+# Libraries use the current skill runs of the same algorithm and seed (matched
+# seeds); generalist_ft uses G_all_skills of the same algorithm and seed.
+#
+# Task names carry the method, so each (course, method) is its own task for
+# skipping completed runs and for analysis. Pick a subset with --tasks:
+#
+#   python scripts/launch.py --experiment configs/experiments/hard.yaml suite \
+#       --algorithm td3 --tasks H01_wp__scratch,H01_wp__library_learner --gpus ... --runs-per-gpu ...
+#   # more algorithms later: --algorithm all (or sac / ddpg)
+#
+# Courses: two Level 1 courses with route waypoints and one Level 2 course to
+# start with; add more once the zero-shot results show where the gaps are.
+
+name: hard
+phase: hard
+embodiment: ant
+algorithms: [td3]
+seeds: [0, 1, 2]
+
+wandb:
+  project: skill-library
+  entity: null
+  mode: online
+
+total_timesteps: 1000000
+# 60 s episodes are long: evaluate less often, on fewer episodes, so
+# evaluation does not take as long as training.
+set: ["eval.every_steps=100000", "eval.episodes=10", "video.final_episodes=2"]
+
+tasks:
+  - {task: H01_wp__scratch,          env: hard/H01_L01_01_wp, method: scratch}
+  - {task: H01_wp__library_learner,  env: hard/H01_L01_01_wp, method: library_learner}
+  - {task: H01_wp__library_select,   env: hard/H01_L01_01_wp, method: library_select}
+  - {task: H01_wp__generalist_ft,    env: hard/H01_L01_01_wp, method: generalist, args: [--init-from, generalist_best]}
+
+  - {task: H03_wp__scratch,          env: hard/H03_L01_03_wp, method: scratch}
+  - {task: H03_wp__library_learner,  env: hard/H03_L01_03_wp, method: library_learner}
+  - {task: H03_wp__library_select,   env: hard/H03_L01_03_wp, method: library_select}
+  - {task: H03_wp__generalist_ft,    env: hard/H03_L01_03_wp, method: generalist, args: [--init-from, generalist_best]}
+
+  - {task: H05__scratch,             env: hard/H05_L02_01, method: scratch}
+  - {task: H05__library_learner,     env: hard/H05_L02_01, method: library_learner}
+  - {task: H05__library_select,      env: hard/H05_L02_01, method: library_select}
+  - {task: H05__generalist_ft,       env: hard/H05_L02_01, method: generalist, args: [--init-from, generalist_best]}

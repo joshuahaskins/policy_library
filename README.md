@@ -221,6 +221,28 @@ a step-by-step `selection.csv` (chosen skill, every skill's score, position) for
 first 5 episodes and a video with the chosen skill in the caption, and adds a row to
 `runs/index.csv` (phase `zero_shot`). Finished combinations are skipped on re-runs.
 
+## Hard courses: training
+
+`configs/experiments/hard.yaml` trains on hard courses with the same budget per method
+(task names carry the method; pick a subset with `--tasks`):
+
+- `scratch`: a fresh policy.
+- `library_learner`: each step every frozen skill proposes its action, plus the learner's
+  own; the model's own critic (trained on this task) scores them all and the best acts. A
+  random candidate acts with probability `--select-epsilon` (0.1). The critic and learner
+  train off-policy as usual (`training/library_training.py`).
+- `library_select`: the same with skills only; the critic learns which skill to use.
+- `generalist_ft`: `--init-from generalist_best` fine-tunes the generalist's best
+  checkpoint (its network shape is kept, the replay buffer starts empty).
+
+Works for SAC, TD3 and DDPG (`--algorithm`), with matched-seed skills by default
+(`--library-seed`, `--library-algorithm` to change). Library runs also write
+`metrics/selection.csv`: per training episode, the share of steps each skill (and the
+learner) acted. Saved checkpoints are the plain algorithm, without the skills.
+
+    python scripts/launch.py --experiment configs/experiments/hard.yaml suite --algorithm td3 \
+        --tasks H01_wp__scratch,H01_wp__library_learner --gpus ... --runs-per-gpu ...
+
 ## Sharing results
 
 `python scripts/package_results.py` bundles every run under `runs/` into one
