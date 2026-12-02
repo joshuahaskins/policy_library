@@ -66,6 +66,8 @@ class VideoRecorder(gym.Wrapper):
         self.episode = 0
         self.timesteps = 0
         self.tag = ""
+        # Extra caption text, set by the caller each step (e.g. the chosen skill).
+        self.label = ""
         self.saved: list[Path] = []
         self._armed = 0
         self._recording = False
@@ -164,6 +166,9 @@ class VideoRecorder(gym.Wrapper):
 
         if self.timesteps:
             text += f"  (train step {self.timesteps})"
+
+        if self.label:
+            text += f"  [{self.label}]"
 
         if info:
             result = "success" if info.get("success") else str(info.get("termination_reason", "end"))

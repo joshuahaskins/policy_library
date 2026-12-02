@@ -336,6 +336,9 @@ def readme(runs, rows, *, created: str, options: dict[str, Any]) -> str:
         "  `timesteps` or `episode`, grouped by `algorithm` and `task`.",
         "- `tables/evals.csv`: periodic deterministic evaluations (`success_rate` against `timesteps`).",
         "- `tables/checks.csv`: learning checks of the adaptive (generalist) runs, with per-course success.",
+        "- `tables/zero_shot_episodes.csv`: every zero-shot episode on the hard courses (phase `zero_shot`; `method`",
+        "  is library, oracle, generalist_final or generalist_best), with the share of steps each skill acted.",
+        "  Step-by-step skill choices are in each zero-shot run's `metrics/selection.csv`.",
         "",
         "## Flags in runs.csv and summary.csv",
         "",
@@ -425,7 +428,8 @@ def build(args) -> Path | None:
         "tables/summary.csv": _csv_bytes(list(summary[0]) if summary else ["phase"], summary),
     }
 
-    for name, table in (("episodes.csv", "monitor.csv"), ("evals.csv", "eval.csv"), ("checks.csv", "checks.csv")):
+    for name, table in (("episodes.csv", "monitor.csv"), ("evals.csv", "eval.csv"), ("checks.csv", "checks.csv"),
+                        ("zero_shot_episodes.csv", "episodes.csv")):
         columns, merged = merged_csv(runs, table)
         tables[f"tables/{name}"] = _csv_bytes(columns, merged)
         print(f"  tables/{name}: {len(merged):,} rows", flush=True)

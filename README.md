@@ -200,6 +200,27 @@ run's media panel. Change it per batch with e.g. `--set video.train_every_episod
 film a finished run with `scripts/evaluate.py <run> --video-episodes 5`. On a headless
 server rendering needs `MUJOCO_GL=egl` (the launcher sets it).
 
+## Hard courses: zero-shot evaluation
+
+`configs/environments/hard/` holds the ten hard courses (H01–H10) plus `_wp` copies of
+the Level 1 courses with `route_waypoints: true`, to measure what waypoints add. All use
+a 60 s limit and the skills' start noise. `scripts/zero_shot.py` evaluates without any
+training on them:
+
+    python scripts/zero_shot.py suite --dry-run      # what would run
+    python scripts/zero_shot.py suite --jobs 24      # every method x algorithm x seed x course, on CPU
+
+Methods: `library` (each skill scores its own action with its own critic, standardised by
+that critic's range on the skill's own course; the best acts), `oracle` (a fixed rule
+picks the skill the geometry around the ant calls for: gap → S10, narrow doorway → S06,
+route turning left → S03, ...), `generalist_final` and `generalist_best` (the
+generalist's best learning check). Libraries use the `current` skill runs with the same
+algorithm and seed (see `CURRENT` in `training/package.py`). Each run writes
+`runs/zero_shot/<method>/<algorithm>/<course>/seed_<n>/<time>/` with per-episode results,
+a step-by-step `selection.csv` (chosen skill, every skill's score, position) for the
+first 5 episodes and a video with the chosen skill in the caption, and adds a row to
+`runs/index.csv` (phase `zero_shot`). Finished combinations are skipped on re-runs.
+
 ## Sharing results
 
 `python scripts/package_results.py` bundles every run under `runs/` into one

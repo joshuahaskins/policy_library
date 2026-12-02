@@ -8,8 +8,9 @@ meta:
 start:
   cell: [-2, -2]
   heading: 90
-  position_jitter: 0.0
-  heading_jitter: 0.0
+  # Same start noise as the skill courses, so evaluation episodes differ.
+  position_jitter: 0.5
+  heading_jitter: 15.0
 
 grid:
   cell_size: 5.0
@@ -68,9 +69,9 @@ reward:
 
 termination:
   fall_height: -0.75
-  # TODO: Template default; pilot this course to choose an adequate evaluation/training time limit.
-  # Use equal time limits across methods, and shared clocks when building a mixture.
-  max_episode_seconds: 25.0
+  # 60 s for every hard course and method (2 Dec); skills move at ~2-2.5 m/s.
+  # Tweak a course only if its failures show the limit is the problem.
+  max_episode_seconds: 60.0
 
 simulation:
   physics_timestep: 0.005
