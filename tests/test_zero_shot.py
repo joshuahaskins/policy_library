@@ -100,6 +100,15 @@ def test_suite_runs_and_skips(run_root):
     assert len(zero_shot.completed(root)) >= 2
     assert zero_shot.main([*common, "--dry-run"]) == 0  # nothing left to do
 
+    # A tagged variant is its own method and runs even though the plain one is done.
+    tagged = [*common[:common.index("--methods")], "--methods", "library", *common[common.index("--algorithms"):],
+              "--switch-margin", "1.0", "--tag", "margin1"]
+    assert zero_shot.main(tagged) == 0
+    methods = {m for m, *_ in zero_shot.completed(root)}
+    assert {"library", "library-margin1"} <= methods
+    (meta,) = [p for p in (root / "zero_shot" / "library-margin1").rglob("metadata.json")]
+    assert json.loads(meta.read_text())["source"]["switch_margin"] == 1.0
+
 
 def oracle_at(course: str, cell, yaw_deg: float, target, final_index=None):
     config = load_course_config(HARD / f"{course}.yaml")
@@ -216,7 +225,7 @@ def test_hard_experiment_commands():
 
     assert {j.algorithm for j in jobs.values()} == {"td3"}
     learner = launch.train_command(jobs["H01_wp__library_learner"], experiment, run_root=Path("runs"), device="cuda")
-    finetune = launch.train_command(jobs["H05__generalist_ft"], experiment, run_root=Path("runs"), device="cuda")
+    finetune = launch.train_command(jobs["H06_wp__generalist_ft"], experiment, run_root=Path("runs"), device="cuda")
 
     assert learner[learner.index("--method") + 1] == "library_learner"
     assert finetune[finetune.index("--init-from") + 1] == "generalist_best"

@@ -202,8 +202,9 @@ server rendering needs `MUJOCO_GL=egl` (the launcher sets it).
 
 ## Hard courses: zero-shot evaluation
 
-`configs/environments/hard/` holds the ten hard courses (H01–H10) plus `_wp` copies of
-the Level 1 courses with `route_waypoints: true`, to measure what waypoints add. All use
+`configs/environments/hard/` holds the ten hard courses (H01–H10) plus a `_wp` copy of
+each with `route_waypoints: true` (between any designed waypoints, the goal vector points
+at the next cell of the route), to measure what waypoints add. All use
 a 60 s limit and the skills' start noise. `scripts/zero_shot.py` evaluates without any
 training on them:
 
@@ -220,6 +221,9 @@ algorithm and seed (see `CURRENT` in `training/package.py`). Each run writes
 a step-by-step `selection.csv` (chosen skill, every skill's score, position) for the
 first 5 episodes and a video with the chosen skill in the caption, and adds a row to
 `runs/index.csv` (phase `zero_shot`). Finished combinations are skipped on re-runs.
+`--tag NAME` keeps a variant apart, e.g. `suite --methods library --switch-margin 1.0
+--tag margin1` (the library only switches skill when the best beats the current one by one
+standard deviation) is recorded as method `library-margin1`.
 
 ## Hard courses: training
 

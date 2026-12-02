@@ -6,6 +6,9 @@
     # everything, spread over CPU worker processes (skips finished runs)
     python scripts/zero_shot.py suite --jobs 24
 
+    # a named variant, kept apart from the plain runs (method "library-margin1")
+    python scripts/zero_shot.py suite --methods library --switch-margin 1.0 --tag margin1
+
 Methods:
     library           LibraryAgent: each skill scores its own action with its
                       own critic, standardised per skill; the best acts.
@@ -52,11 +55,12 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = REPO_ROOT / "scripts" / "zero_shot.py"
 METHODS = ("library", "oracle", "generalist_final", "generalist_best")
 ALGORITHMS = ("sac", "td3", "ddpg")
-DEFAULT_COURSES = (
-    "hard/H01_L01_01", "hard/H01_L01_01_wp", "hard/H02_L01_02", "hard/H02_L01_02_wp",
-    "hard/H03_L01_03", "hard/H03_L01_03_wp", "hard/H04_L01_04", "hard/H04_L01_04_wp",
-    "hard/H05_L02_01", "hard/H06_L02_02", "hard/H07_L02_03", "hard/H08_L02_04",
-    "hard/H09_L03_01", "hard/H10_L03_02",
+# Every hard course as designed, and its _wp copy with route waypoints.
+DEFAULT_COURSES = tuple(
+    f"hard/{name}{suffix}"
+    for name in ("H01_L01_01", "H02_L01_02", "H03_L01_03", "H04_L01_04", "H05_L02_01",
+                 "H06_L02_02", "H07_L02_03", "H08_L02_04", "H09_L03_01", "H10_L03_02")
+    for suffix in ("", "_wp")
 )
 GENERALIST_TASK = "G_all_skills"
 EVAL_SEED = 20_000  # episode k starts from seed EVAL_SEED + k, for every method
@@ -138,6 +142,7 @@ def evaluate(args) -> Path:
     from .video import recorder_from_config
 
     started = time.monotonic()
+    label = method_label(args.method, args.tag)
     agent, source = build_agent(
         args.method, args.run_root, args.algorithm, args.seed,
         device=args.device, calibration_episodes=args.calibration_episodes, switch_margin=args.switch_margin,
@@ -145,13 +150,15 @@ def evaluate(args) -> Path:
     env = make_gym_environment(difficulty=args.course, seed=EVAL_SEED)
     task = task_of(env)
     course_id = task.course_id
-    run_dir = run_dir_for(args.run_root, args.method, args.algorithm, course_id, args.seed)
+    run_dir = run_dir_for(args.run_root, label, args.algorithm, course_id, args.seed)
     metadata = {
         "started_at": datetime.now().isoformat(timespec="seconds"),
         "command": exact_command([str(SCRIPT.relative_to(REPO_ROOT)), *getattr(args, "argv", [])]),
         "phase": "zero_shot",
         "task": course_id,
-        "method": args.method,
+        "method": label,
+        "base_method": args.method,
+        "tag": args.tag,
         "algorithm": args.algorithm,
         "seed": args.seed,
         "env": args.course,
@@ -169,7 +176,7 @@ def evaluate(args) -> Path:
     if args.video_episodes > 0:
         video = dict(algorithms.load_algorithm_config(args.algorithm).get("video") or {})
         recorder = recorder_from_config(env, run_dir / "videos", course_id, video)
-        recorder.arm(min(args.video_episodes, args.episodes), tag=args.method)
+        recorder.arm(min(args.video_episodes, args.episodes), tag=label)
         env = recorder
 
     skill_names = library.SKILLS if args.method in ("library", "oracle") else ()
@@ -232,7 +239,7 @@ def evaluate(args) -> Path:
                     record[f"share_{name}"] = round(used[name] / length, 4)
 
                 records.append(record)
-                print(f"[{args.method} {args.algorithm} s{args.seed} {course_id}] ep {index}: "
+                print(f"[{label} {args.algorithm} s{args.seed} {course_id}] ep {index}: "
                       f"{'success' if record['success'] else record.get('termination_reason')} "
                       f"waypoints {record.get('waypoints_reached')}/{record.get('waypoint_count')}", flush=True)
 
@@ -268,11 +275,17 @@ def evaluate(args) -> Path:
         write_json(run_dir / "summary.json", summary)
         append_index(args.run_root, {
             **summary, "phase": "zero_shot", "algorithm": args.algorithm, "task": course_id,
-            "method": args.method, "seed": args.seed, "run_dir": str(run_dir.resolve()),
+            "method": label, "seed": args.seed, "run_dir": str(run_dir.resolve()),
         })
         env.close()
 
     return run_dir
+
+
+def method_label(method: str, tag: str | None) -> str:
+    """How a run is named in folders, metadata and the index: the method, plus
+    ``-<tag>`` for a variant (e.g. library-margin1)."""
+    return f"{method}-{tag}" if tag else method
 
 
 # --- suite ----------------------------------------------------------------------
@@ -300,7 +313,7 @@ def suite(args) -> int:
         for seed in args.seeds for algorithm in args.algorithms for method in args.methods for course in args.courses
     ]
     done = set() if args.rerun else completed(args.run_root)
-    todo = [job for job in jobs if job not in done]
+    todo = [job for job in jobs if (method_label(job[0], args.tag), *job[1:]) not in done]
     print(f"zero-shot: {len(jobs)} runs ({len(todo)} to do, {len(jobs) - len(todo)} already completed), {args.jobs} at a time", flush=True)
 
     if args.dry_run or not todo:
@@ -334,8 +347,9 @@ def suite(args) -> int:
             "--course", course, "--run-root", str(args.run_root), "--episodes", str(args.episodes),
             "--video-episodes", str(args.video_episodes), "--log-episodes", str(args.log_episodes),
             "--calibration-episodes", str(args.calibration_episodes), "--switch-margin", str(args.switch_margin),
+            *(["--tag", args.tag] if args.tag else []),
         ])
-        names.append(f"{method}_{algorithm}_s{seed}_{Path(course).name}")
+        names.append(f"{method_label(method, args.tag)}_{algorithm}_s{seed}_{Path(course).name}")
 
     failures = _run_all(commands, env, log_dir, args.jobs, names=names)
     print(f"zero-shot suite finished: {len(commands) - failures} ok, {failures} failed (logs in {log_dir})", flush=True)
@@ -390,6 +404,9 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--calibration-episodes", type=int, default=5)
         p.add_argument("--switch-margin", type=float, default=0.0,
                        help="library: change skill only when the best beats the current by this many standard deviations")
+        p.add_argument("--tag", default=None,
+                       help="Name a variant, e.g. --switch-margin 1 --tag margin1: results go under method 'library-margin1' "
+                       "and never mix with the untagged runs.")
 
     run = commands.add_parser("run", help="One method/algorithm/seed/course.")
     common(run)

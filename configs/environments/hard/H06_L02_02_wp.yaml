@@ -1,0 +1,70 @@
+# Intended skill coverage: S01 + S02 + S04 + S05.
+
+meta:
+  id: H06_L02_02_wp
+  version: 1
+  description: "The ant moves north through the lower passage, turns right toward a wide doorway, passes into the upper open area, and continues to the goal."
+
+start:
+  cell: [-1, -2]
+  heading: 90
+  # Same start noise as the skill courses, so evaluation episodes differ.
+  position_jitter: 0.5
+  heading_jitter: 15.0
+
+grid:
+  cell_size: 5.0
+  grid_size: 5
+  wall_height: 3.0
+  walls: none
+  closed_walls:
+    - [[-2, -1], [-1, -1]]
+    - [[-2, -2], [-1, -2]]
+    - [[-2, -1], [-2, 0]]
+    - [[-1, -1], [-1, 0]]
+    - [[0, 0], [0, -1]]
+    - [[2, -1], [2, 0]]
+    - [[0, -2], [0, -1]]
+    - [[1, -2], [1, -1]]
+    - [[2, -2], [2, -1]]
+  removed_walls: []
+  openings:
+    - segment: [[1, 0], [1, -1]]
+      width: 3.0
+      offset: 0.0
+  obstacles: []
+  floor_gaps: []
+  gap_depth: 1.0
+  # Waypoint variant: between the designed waypoints, the goal vector points at the
+  # next cell of the shortest route to the current one.
+  route_waypoints: true
+  goal_radius: 0.5
+  hold_steps: 0
+  goal_encoding: egocentric
+  shaping_weight: 0.0
+  shaping_gamma: 0.99
+  waypoints: []
+  fixed_goal: [1, 2]
+
+sensors:
+  ray_count: 16
+  ray_length: 5.0
+  down_ray_count: 8
+  down_ray_radii: [1.0, 1.5]
+  down_ray_length: 2.0
+  frame: body
+
+reward:
+  mode: sparse
+  target_velocity: 3.0
+  finish_bonus: 10.0
+
+termination:
+  fall_height: -0.75
+  # 60 s for every hard course and method (2 Dec); skills move at ~2-2.5 m/s.
+  # Tweak a course only if its failures show the limit is the problem.
+  max_episode_seconds: 60.0
+
+simulation:
+  physics_timestep: 0.005
+  control_timestep: 0.025
