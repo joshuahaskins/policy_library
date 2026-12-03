@@ -214,7 +214,12 @@ def test_init_from_generalist(run_root):
 
     metadata = json.loads((run_dir / "metadata.json").read_text())
     assert metadata["init_from"]["checkpoint"].startswith("check_")
-    assert json.loads((run_dir / "summary.json").read_text())["status"] == "completed"
+    summary = json.loads((run_dir / "summary.json").read_text())
+    assert summary["status"] == "completed" and summary["timesteps"] == 80
+
+    # The full budget is trained from step 0, not from the checkpoint's own count.
+    monitor = list(csv.DictReader((run_dir / "metrics" / "monitor.csv").open()))
+    assert monitor and int(monitor[0]["timesteps"]) <= 20
 
 
 def test_hard_experiment_commands():

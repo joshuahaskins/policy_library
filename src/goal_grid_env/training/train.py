@@ -419,6 +419,10 @@ def _initial_model(args, config, env):
     model = algorithms.model_class(args.algorithm).load(path, env=env, device=args.device)
     model.verbose = args.verbose
     model.learning_starts = int(config["learning_starts"])
+    # The checkpoint remembers its own step count (e.g. 7M); this run's budget
+    # and logs count from 0.
+    model.num_timesteps = 0
+    model._episode_num = 0
     model.set_random_seed(args.seed)
     source["net_arch"] = model.policy_kwargs.get("net_arch")
 
