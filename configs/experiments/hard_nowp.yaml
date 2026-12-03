@@ -1,0 +1,68 @@
+# Part 2 (2 Dec): every hard course WITHOUT waypoints (the goal vector points
+# straight at the final goal, or at the next designed waypoint), sparse reward,
+# 1M steps, all four methods (see hard.yaml for what each method is).
+
+name: hard_nowp
+phase: hard_nowp
+embodiment: ant
+algorithms: [td3]
+seeds: [0, 1, 2]
+
+wandb:
+  project: skill-library
+  entity: null
+  mode: online
+
+total_timesteps: 1000000
+set: ["eval.every_steps=100000", "eval.episodes=10", "video.final_episodes=2"]
+
+tasks:
+  - {task: H01__scratch,         env: hard/H01_L01_01, method: scratch}
+  - {task: H01__library_learner, env: hard/H01_L01_01, method: library_learner}
+  - {task: H01__library_select,  env: hard/H01_L01_01, method: library_select}
+  - {task: H01__generalist_ft,   env: hard/H01_L01_01, method: generalist, args: [--init-from, generalist_best]}
+
+  - {task: H02__scratch,         env: hard/H02_L01_02, method: scratch}
+  - {task: H02__library_learner, env: hard/H02_L01_02, method: library_learner}
+  - {task: H02__library_select,  env: hard/H02_L01_02, method: library_select}
+  - {task: H02__generalist_ft,   env: hard/H02_L01_02, method: generalist, args: [--init-from, generalist_best]}
+
+  - {task: H03__scratch,         env: hard/H03_L01_03, method: scratch}
+  - {task: H03__library_learner, env: hard/H03_L01_03, method: library_learner}
+  - {task: H03__library_select,  env: hard/H03_L01_03, method: library_select}
+  - {task: H03__generalist_ft,   env: hard/H03_L01_03, method: generalist, args: [--init-from, generalist_best]}
+
+  - {task: H04__scratch,         env: hard/H04_L01_04, method: scratch}
+  - {task: H04__library_learner, env: hard/H04_L01_04, method: library_learner}
+  - {task: H04__library_select,  env: hard/H04_L01_04, method: library_select}
+  - {task: H04__generalist_ft,   env: hard/H04_L01_04, method: generalist, args: [--init-from, generalist_best]}
+
+  - {task: H05__scratch,         env: hard/H05_L02_01, method: scratch}
+  - {task: H05__library_learner, env: hard/H05_L02_01, method: library_learner}
+  - {task: H05__library_select,  env: hard/H05_L02_01, method: library_select}
+  - {task: H05__generalist_ft,   env: hard/H05_L02_01, method: generalist, args: [--init-from, generalist_best]}
+
+  - {task: H06__scratch,         env: hard/H06_L02_02, method: scratch}
+  - {task: H06__library_learner, env: hard/H06_L02_02, method: library_learner}
+  - {task: H06__library_select,  env: hard/H06_L02_02, method: library_select}
+  - {task: H06__generalist_ft,   env: hard/H06_L02_02, method: generalist, args: [--init-from, generalist_best]}
+
+  - {task: H07__scratch,         env: hard/H07_L02_03, method: scratch}
+  - {task: H07__library_learner, env: hard/H07_L02_03, method: library_learner}
+  - {task: H07__library_select,  env: hard/H07_L02_03, method: library_select}
+  - {task: H07__generalist_ft,   env: hard/H07_L02_03, method: generalist, args: [--init-from, generalist_best]}
+
+  - {task: H08__scratch,         env: hard/H08_L02_04, method: scratch}
+  - {task: H08__library_learner, env: hard/H08_L02_04, method: library_learner}
+  - {task: H08__library_select,  env: hard/H08_L02_04, method: library_select}
+  - {task: H08__generalist_ft,   env: hard/H08_L02_04, method: generalist, args: [--init-from, generalist_best]}
+
+  - {task: H09__scratch,         env: hard/H09_L03_01, method: scratch}
+  - {task: H09__library_learner, env: hard/H09_L03_01, method: library_learner}
+  - {task: H09__library_select,  env: hard/H09_L03_01, method: library_select}
+  - {task: H09__generalist_ft,   env: hard/H09_L03_01, method: generalist, args: [--init-from, generalist_best]}
+
+  - {task: H10__scratch,         env: hard/H10_L03_02, method: scratch}
+  - {task: H10__library_learner, env: hard/H10_L03_02, method: library_learner}
+  - {task: H10__library_select,  env: hard/H10_L03_02, method: library_select}
+  - {task: H10__generalist_ft,   env: hard/H10_L03_02, method: generalist, args: [--init-from, generalist_best]}

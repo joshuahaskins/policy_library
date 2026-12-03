@@ -125,3 +125,51 @@ def test_generalist_experiment_and_courses():
 
     assert "--max-timesteps 15000000 --min-timesteps 5000000 --check-every 1000000" in command
     assert "net_arch={pi: [256, 256, 256], qf: [256, 256, 256]}" in command
+
+
+def test_plateau_rule():
+    from goal_grid_env.training.adaptive import AdaptiveBudget
+
+    budget = AdaptiveBudget(min_timesteps=1_000_000, check_every=500_000, max_timesteps=5_000_000,
+                            threshold=1.0, patience=3, min_delta=0.05)
+
+    assert not budget.plateaued([0.1, 0.2, 0.3])                 # too few checks
+    assert not budget.plateaued([0.1, 0.12, 0.13, 0.16])         # 0.16 >= 0.1 + 0.05: still improving
+    assert budget.plateaued([0.5, 0.52, 0.48, 0.53])             # best recent 0.53 < 0.5 + 0.05
+    assert budget.plateaued([0.0, 0.0, 0.0, 0.0])                # never started
+    assert budget.should_stop(2_000_000, False, [0.0] * 4) == "plateau"
+    assert budget.should_stop(500_000, False, [0.0] * 4) is None  # before the minimum
+    assert budget.should_stop(2_000_000, False, [0.1, 0.2, 0.3, 0.4]) is None
+    assert budget.should_stop(5_000_000, False, [0.1, 0.2, 0.3, 0.4]) == "max_timesteps"
+    assert budget.describe()["patience"] == 3
+
+
+def test_long_and_nowp_experiments():
+    from pathlib import Path
+
+    from goal_grid_env.training import launch
+
+    repo = Path(__file__).resolve().parents[1]
+    long = launch.load_experiment(repo / "configs" / "experiments" / "hard_long.yaml")
+    jobs = launch.build_jobs(long, algorithm="all")
+    assert len(jobs) == 2 * 10 * 3 and {j.algorithm for j in jobs} == {"td3"}
+    command = launch.train_command(next(j for j in jobs if j.task == "H10_wp__library_learner"), long,
+                                   run_root=Path("runs"), device="cuda")
+    assert command[command.index("--patience") + 1] == "3" and command[command.index("--max-timesteps") + 1] == "5000000"
+    assert command[command.index("--learned-threshold") + 1] == "1.0"
+
+    nowp = launch.load_experiment(repo / "configs" / "experiments" / "hard_nowp.yaml")
+    jobs = launch.build_jobs(nowp, algorithm="all")
+    assert len(jobs) == 4 * 10 * 3
+    assert all("_wp" not in j.env for j in jobs)
+
+
+def test_stops_at_a_plateau(tmp_path):
+    # Never succeeds, so with patience 2 it stops at the third check (past the minimum).
+    run_dir = _train(tmp_path, short(tmp_path, "corridor"),
+                     "--check-every", "40", "--min-timesteps", "40", "--max-timesteps", "400",
+                     "--learned-threshold", "1.0", "--patience", "2")
+    summary = json.loads((run_dir / "summary.json").read_text())
+
+    assert summary["stop_reason"] == "plateau" and summary["timesteps"] == 120
+    assert summary["adaptive"]["patience"] == 2

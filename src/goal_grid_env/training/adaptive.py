@@ -13,6 +13,11 @@ passes before ``min_timesteps``. Training continues in the same process
 between checks, which is the same as resuming from that checkpoint but keeps
 the replay buffer and optimizer state; a checkpoint is saved at every check.
 
+With ``patience`` > 0 the run also stops at a plateau: once past the minimum,
+when the best mean success of the last ``patience`` checks is not at least
+``min_delta`` above the best before them (stop_reason ``plateau``). Use it
+with threshold 1.0 to train "for as long as it keeps improving".
+
 Every check is a row of ``metrics/checks.csv``, and the outcome goes into
 ``summary.json`` (``learned_at``, ``stop_reason``).
 """
@@ -37,6 +42,8 @@ class AdaptiveBudget:
     threshold: float = 0.8
     thresholds: dict[str, float] = field(default_factory=dict)
     episodes_per_course: int = 10
+    patience: int = 0
+    min_delta: float = 0.05
 
     def __post_init__(self):
         if self.check_every <= 0:
@@ -47,6 +54,9 @@ class AdaptiveBudget:
 
         if self.episodes_per_course <= 0:
             raise ValueError("episodes_per_course must be positive.")
+
+        if self.patience < 0:
+            raise ValueError("patience must be >= 0.")
 
         for name, value in [("threshold", self.threshold), *self.thresholds.items()]:
             if not 0.0 <= float(value) <= 1.0:
@@ -61,12 +71,25 @@ class AdaptiveBudget:
 
         return min(nxt, self.max_timesteps)
 
-    def should_stop(self, timesteps: int, passed: bool) -> str | None:
+    def plateaued(self, history: list[float]) -> bool:
+        """No gain of min_delta in the last ``patience`` checks."""
+        if self.patience <= 0 or len(history) <= self.patience:
+            return False
+
+        before = max(history[: -self.patience])
+        recent = max(history[-self.patience:])
+
+        return recent < before + self.min_delta
+
+    def should_stop(self, timesteps: int, passed: bool, history: list[float] | None = None) -> str | None:
         if passed and timesteps >= self.min_timesteps:
             return "learned"
 
         if timesteps >= self.max_timesteps:
             return "max_timesteps"
+
+        if timesteps >= self.min_timesteps and self.plateaued(list(history or [])):
+            return "plateau"
 
         return None
 
@@ -78,6 +101,8 @@ class AdaptiveBudget:
             "threshold": self.threshold,
             "thresholds": dict(self.thresholds),
             "episodes_per_course": self.episodes_per_course,
+            "patience": self.patience,
+            "min_delta": self.min_delta,
         }
 
 

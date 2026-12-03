@@ -130,6 +130,10 @@ def build_parser() -> argparse.ArgumentParser:
     adaptive.add_argument("--learned-threshold", type=float, default=0.8, help="Success each course must reach.")
     adaptive.add_argument("--course-threshold", action="append", metavar="COURSE=VALUE", help="Per-course threshold override; repeatable.")
     adaptive.add_argument("--check-episodes", type=int, default=10, help="Learning-check episodes per course.")
+    adaptive.add_argument("--patience", type=int, default=0,
+                          help="Also stop (past the minimum) when the best mean success of the last N checks is not "
+                          "--min-delta above the best before them. 0 = off.")
+    adaptive.add_argument("--min-delta", type=float, default=0.05, help="Gain that counts as still improving (--patience).")
     parser.add_argument("--set", action="append", dest="overrides", metavar="KEY=VALUE", help="Override any algorithm config key; repeatable. Dotted keys reach nested values (eval.episodes=5).")
     parser.add_argument("--algorithm-config-dir", type=Path, default=None)
     parser.add_argument("--run-root", type=Path, default=REPO_ROOT / "runs")
@@ -182,6 +186,8 @@ def adaptive_budget(args):
         threshold=float(args.learned_threshold),
         thresholds=parse_thresholds(args.course_threshold),
         episodes_per_course=int(args.check_episodes),
+        patience=int(getattr(args, "patience", 0) or 0),
+        min_delta=float(getattr(args, "min_delta", 0.05)),
     )
 
 
@@ -198,10 +204,11 @@ def train_adaptive(model, callback, eval_env, budget, run_dir, *, seed, clock, p
     log = CheckLog(run_dir / "metrics" / "checks.csv", append=bool(progress))
     learned_at = progress.get("learned_at")
     result = progress.get("last_check")
+    history = list(progress.get("history", []))
 
     if result is not None:
         # Resumed right after a check: it may already be time to stop.
-        reason = budget.should_stop(int(model.num_timesteps), result["passed"])
+        reason = budget.should_stop(int(model.num_timesteps), result["passed"], history)
 
         if reason and int(model.num_timesteps) == progress.get("checked_at"):
             return {"learned_at": learned_at, "stop_reason": reason, "last_check": result}
@@ -220,7 +227,8 @@ def train_adaptive(model, callback, eval_env, budget, run_dir, *, seed, clock, p
         if result["passed"] and learned_at is None:
             learned_at = int(model.num_timesteps)
 
-        progress.update(learned_at=learned_at, last_check=result, checked_at=int(model.num_timesteps))
+        history.append(float(result["mean_success"]))
+        progress.update(learned_at=learned_at, last_check=result, checked_at=int(model.num_timesteps), history=history)
 
         if after_check is not None:
             after_check()
@@ -231,7 +239,7 @@ def train_adaptive(model, callback, eval_env, budget, run_dir, *, seed, clock, p
             flush=True,
         )
         _wandb_check(result, int(model.num_timesteps))
-        reason = budget.should_stop(int(model.num_timesteps), result["passed"])
+        reason = budget.should_stop(int(model.num_timesteps), result["passed"], history)
 
         if reason:
             return {"learned_at": learned_at, "stop_reason": reason, "last_check": result}

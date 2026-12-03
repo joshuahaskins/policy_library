@@ -1,0 +1,69 @@
+# Part 1 (2 Dec): the TD3 library on every hard course WITH route waypoints,
+# trained for as long as it keeps improving.
+#
+# Every 500k steps a learning check runs 20 deterministic episodes. A run stops
+# once past 1M steps when the best check of the last 3 (1.5M steps) is not at
+# least 0.05 above the best before them (stop_reason "plateau"), at a perfect
+# check (threshold 1.0), or at 5M steps. checks.csv holds every check.
+#
+# library_learner is the main method; library_select (skills only) is here too
+# if there is GPU time:
+#   python scripts/launch.py --experiment configs/experiments/hard_long.yaml suite --algorithm td3 \
+#       --tasks H01_wp__library_learner,...   (or all learner tasks: see --dry-run)
+
+name: hard_long
+phase: hard_long
+embodiment: ant
+algorithms: [td3]
+seeds: [0, 1, 2]
+
+wandb:
+  project: skill-library
+  entity: null
+  mode: online
+
+# Periodic evaluation is less needed with the checks; keep a coarse curve.
+set: ["eval.every_steps=250000", "eval.episodes=10", "video.final_episodes=2"]
+
+tasks:
+  - {task: H01_wp__library_learner, env: hard/H01_L01_01_wp, method: library_learner,
+     adaptive: {min: 1000000, check_every: 500000, max: 5000000, threshold: 1.0, episodes_per_course: 20, patience: 3, min_delta: 0.05}}
+  - {task: H02_wp__library_learner, env: hard/H02_L01_02_wp, method: library_learner,
+     adaptive: {min: 1000000, check_every: 500000, max: 5000000, threshold: 1.0, episodes_per_course: 20, patience: 3, min_delta: 0.05}}
+  - {task: H03_wp__library_learner, env: hard/H03_L01_03_wp, method: library_learner,
+     adaptive: {min: 1000000, check_every: 500000, max: 5000000, threshold: 1.0, episodes_per_course: 20, patience: 3, min_delta: 0.05}}
+  - {task: H04_wp__library_learner, env: hard/H04_L01_04_wp, method: library_learner,
+     adaptive: {min: 1000000, check_every: 500000, max: 5000000, threshold: 1.0, episodes_per_course: 20, patience: 3, min_delta: 0.05}}
+  - {task: H05_wp__library_learner, env: hard/H05_L02_01_wp, method: library_learner,
+     adaptive: {min: 1000000, check_every: 500000, max: 5000000, threshold: 1.0, episodes_per_course: 20, patience: 3, min_delta: 0.05}}
+  - {task: H06_wp__library_learner, env: hard/H06_L02_02_wp, method: library_learner,
+     adaptive: {min: 1000000, check_every: 500000, max: 5000000, threshold: 1.0, episodes_per_course: 20, patience: 3, min_delta: 0.05}}
+  - {task: H07_wp__library_learner, env: hard/H07_L02_03_wp, method: library_learner,
+     adaptive: {min: 1000000, check_every: 500000, max: 5000000, threshold: 1.0, episodes_per_course: 20, patience: 3, min_delta: 0.05}}
+  - {task: H08_wp__library_learner, env: hard/H08_L02_04_wp, method: library_learner,
+     adaptive: {min: 1000000, check_every: 500000, max: 5000000, threshold: 1.0, episodes_per_course: 20, patience: 3, min_delta: 0.05}}
+  - {task: H09_wp__library_learner, env: hard/H09_L03_01_wp, method: library_learner,
+     adaptive: {min: 1000000, check_every: 500000, max: 5000000, threshold: 1.0, episodes_per_course: 20, patience: 3, min_delta: 0.05}}
+  - {task: H10_wp__library_learner, env: hard/H10_L03_02_wp, method: library_learner,
+     adaptive: {min: 1000000, check_every: 500000, max: 5000000, threshold: 1.0, episodes_per_course: 20, patience: 3, min_delta: 0.05}}
+
+  - {task: H01_wp__library_select, env: hard/H01_L01_01_wp, method: library_select,
+     adaptive: {min: 1000000, check_every: 500000, max: 5000000, threshold: 1.0, episodes_per_course: 20, patience: 3, min_delta: 0.05}}
+  - {task: H02_wp__library_select, env: hard/H02_L01_02_wp, method: library_select,
+     adaptive: {min: 1000000, check_every: 500000, max: 5000000, threshold: 1.0, episodes_per_course: 20, patience: 3, min_delta: 0.05}}
+  - {task: H03_wp__library_select, env: hard/H03_L01_03_wp, method: library_select,
+     adaptive: {min: 1000000, check_every: 500000, max: 5000000, threshold: 1.0, episodes_per_course: 20, patience: 3, min_delta: 0.05}}
+  - {task: H04_wp__library_select, env: hard/H04_L01_04_wp, method: library_select,
+     adaptive: {min: 1000000, check_every: 500000, max: 5000000, threshold: 1.0, episodes_per_course: 20, patience: 3, min_delta: 0.05}}
+  - {task: H05_wp__library_select, env: hard/H05_L02_01_wp, method: library_select,
+     adaptive: {min: 1000000, check_every: 500000, max: 5000000, threshold: 1.0, episodes_per_course: 20, patience: 3, min_delta: 0.05}}
+  - {task: H06_wp__library_select, env: hard/H06_L02_02_wp, method: library_select,
+     adaptive: {min: 1000000, check_every: 500000, max: 5000000, threshold: 1.0, episodes_per_course: 20, patience: 3, min_delta: 0.05}}
+  - {task: H07_wp__library_select, env: hard/H07_L02_03_wp, method: library_select,
+     adaptive: {min: 1000000, check_every: 500000, max: 5000000, threshold: 1.0, episodes_per_course: 20, patience: 3, min_delta: 0.05}}
+  - {task: H08_wp__library_select, env: hard/H08_L02_04_wp, method: library_select,
+     adaptive: {min: 1000000, check_every: 500000, max: 5000000, threshold: 1.0, episodes_per_course: 20, patience: 3, min_delta: 0.05}}
+  - {task: H09_wp__library_select, env: hard/H09_L03_01_wp, method: library_select,
+     adaptive: {min: 1000000, check_every: 500000, max: 5000000, threshold: 1.0, episodes_per_course: 20, patience: 3, min_delta: 0.05}}
+  - {task: H10_wp__library_select, env: hard/H10_L03_02_wp, method: library_select,
+     adaptive: {min: 1000000, check_every: 500000, max: 5000000, threshold: 1.0, episodes_per_course: 20, patience: 3, min_delta: 0.05}}

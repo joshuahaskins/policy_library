@@ -68,7 +68,8 @@ def load_experiment(path: Path) -> dict[str, Any]:
             raise ValueError(f"Task {task.get('task')}: args must be a list of command-line words.")
 
         if "adaptive" in task:
-            unknown = set(task["adaptive"] or {}) - {"min", "check_every", "max", "threshold", "thresholds", "episodes_per_course"}
+            unknown = set(task["adaptive"] or {}) - {"min", "check_every", "max", "threshold", "thresholds", "episodes_per_course",
+                                                     "patience", "min_delta"}
 
             if unknown or "max" not in (task["adaptive"] or {}):
                 raise ValueError(f"Task {task.get('task')}: adaptive needs 'max' and takes min, check_every, max, threshold, thresholds, episodes_per_course; got {sorted(task['adaptive'] or {})}")
@@ -286,6 +287,9 @@ def train_command(job: Job, experiment, *, run_root: Path, device: str, extra_se
 
         if a.get("episodes_per_course"):
             command += ["--check-episodes", str(int(a["episodes_per_course"]))]
+
+        if a.get("patience"):
+            command += ["--patience", str(int(a["patience"])), "--min-delta", str(float(a.get("min_delta", 0.05)))]
 
         for course, value in (a.get("thresholds") or {}).items():
             command += ["--course-threshold", f"{course}={float(value)}"]

@@ -247,6 +247,16 @@ learner) acted. Saved checkpoints are the plain algorithm, without the skills.
     python scripts/launch.py --experiment configs/experiments/hard.yaml suite --algorithm td3 \
         --tasks H01_wp__scratch,H01_wp__library_learner --gpus ... --runs-per-gpu ...
 
+## Hard courses: longer runs and no waypoints
+
+- `configs/experiments/hard_long.yaml` (phase `hard_long`): library + learner and
+  library select on all ten waypoint courses, trained for as long as they improve. A
+  20-episode learning check every 500k steps; the run stops past 1M steps when the best of
+  the last 3 checks is not 0.05 above the best before them (`stop_reason: plateau`), at a
+  perfect check, or at 5M (`--patience`, `--min-delta` in `train.py`).
+- `configs/experiments/hard_nowp.yaml` (phase `hard_nowp`): all four methods on the ten
+  courses as designed (no route waypoints), 1M steps.
+
 ## Sharing results
 
 `python scripts/package_results.py` bundles every run under `runs/` into one
