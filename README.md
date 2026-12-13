@@ -257,6 +257,23 @@ learner) acted. Saved checkpoints are the plain algorithm, without the skills.
 - `configs/experiments/hard_nowp.yaml` (phase `hard_nowp`): all four methods on the ten
   courses as designed (no route waypoints), 1M steps.
 
+## Follow-up: why fine-tuning collapses
+
+- `configs/experiments/followup_ft.yaml` (phase `followup_ft`, experiments A and C):
+  fine-tune the TD3 generalist's best checkpoint on H06/H03 with waypoints for 500k
+  steps, plainly and with each cheap fix (replaying the skill courses, learning rate
+  3e-5, `--freeze-layers 2`, `--actor-warmup-steps 100000`).
+- `configs/experiments/followup_relearn.yaml` (phase `followup_relearn`, experiment B):
+  relearn S01, S03 and S07 from a fresh network, the best and final generalist, and the
+  collapsed fine-tuned network (`--init-from run:hard/H06_wp__generalist_ft`).
+- `diagnostics_every_steps` writes `metrics/diagnostics.csv`: critic values and actor
+  drift on fixed probe states (from the training course and the skill courses),
+  dormant units, feature rank, losses. `retention_every_steps` writes
+  `metrics/retention.csv`: success on each skill course, from step 0
+  (`training/diagnostics.py`).
+- A mixture can impose shared settings on its courses (`mixture.shared`, e.g. one
+  `max_episode_seconds`), so 25 s skill courses can mix with a 60 s hard course.
+
 ## Sharing results
 
 `python scripts/package_results.py` bundles every run under `runs/` into one

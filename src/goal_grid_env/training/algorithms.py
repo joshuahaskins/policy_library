@@ -44,6 +44,10 @@ TRAINER_KEYS = (
     "target_success",
     "video",
     "resume_every_steps",
+    "diagnostics_every_steps",
+    "retention_every_steps",
+    "retention_episodes",
+    "probe_env",
 )
 
 SHARED_KEYS = frozenset(SB3_SHARED_KEYS + TRAINER_KEYS)
@@ -67,6 +71,9 @@ INT_KEYS = (
     "gradient_steps",
     "checkpoint_every_steps",
     "resume_every_steps",
+    "diagnostics_every_steps",
+    "retention_every_steps",
+    "retention_episodes",
     "policy_delay",
 )
 FLOAT_KEYS = (

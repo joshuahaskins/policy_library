@@ -59,3 +59,12 @@ video:
 target_success:
   rate: 0.8
   window: 50
+
+# Follow-up diagnostics (training/diagnostics.py); 0 = off.
+# Probe states from the training course and probe_env every N steps:
+# critic values, action drift from the starting policy, dormant units, rank.
+diagnostics_every_steps: 0
+# Success on each probe_env course every N steps (forgetting check).
+retention_every_steps: 0
+retention_episodes: 5
+probe_env: generalist/G_all_skills

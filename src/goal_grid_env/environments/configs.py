@@ -306,6 +306,9 @@ class CourseConfig:
     # generalist mixture: ((course file, weight), ...)
     mixture: tuple[tuple[str, float], ...] = ()
     mixture_sampling: str = "round_robin"
+    # mixture.shared: settings imposed on every hosted course, e.g. one
+    # episode clock for skill courses (25 s) mixed with a hard course (60 s).
+    mixture_shared: tuple[tuple[str, Any], ...] = ()
     # sampling: curriculum -- courses are stages, easiest first. Move on when
     # the last `window` episodes of the current stage reach `advance_at`
     # success; a `review` share of episodes revisits earlier stages.
@@ -532,7 +535,13 @@ def _load_mixture(data: dict[str, Any], path: Path) -> CourseConfig:
     if not isinstance(mixture, dict):
         raise ValueError("Invalid 'mixture' section.")
 
-    course_fields.check_keys(mixture, {"sampling", "courses", "curriculum"}, "mixture")
+    course_fields.check_keys(mixture, {"sampling", "courses", "curriculum", "shared"}, "mixture")
+    shared = mixture.get("shared") or {}
+
+    if not isinstance(shared, dict) or set(shared) - set(MIXTURE_SHARED_FIELDS):
+        raise ValueError(f"mixture.shared may set only {MIXTURE_SHARED_FIELDS}; got {shared!r}.")
+
+    shared = tuple(sorted(shared.items()))
     sampling = str(mixture.get("sampling", "round_robin"))
 
     if sampling not in MIXTURE_SAMPLING:
@@ -585,6 +594,8 @@ def _load_mixture(data: dict[str, Any], path: Path) -> CourseConfig:
         if layout.mixture:
             raise ValueError("Mixtures cannot nest.")
 
+    layouts = [_with_shared(layout, shared) for layout in layouts]
+
     check_mixture_compatible(layouts)
     meta = course_fields.parse_meta(data.get("meta"))
 
@@ -592,6 +603,7 @@ def _load_mixture(data: dict[str, Any], path: Path) -> CourseConfig:
         layouts[0],
         mixture=tuple(entries),
         mixture_sampling=sampling,
+        mixture_shared=shared,
         **curriculum_fields,
         source_path=str(path),
         course_id=meta.get("course_id") or path.stem,
@@ -599,6 +611,18 @@ def _load_mixture(data: dict[str, Any], path: Path) -> CourseConfig:
         skill=meta.get("skill"),
         description=meta.get("description"),
     )
+
+
+def _with_shared(layout: CourseConfig, shared) -> CourseConfig:
+    if not shared:
+        return layout
+
+    values = dict(shared)
+
+    if "max_episode_seconds" in values:
+        values["max_episode_seconds"] = float(values["max_episode_seconds"])
+
+    return replace(layout, **values)
 
 
 def check_mixture_compatible(layouts) -> None:
@@ -619,7 +643,7 @@ def load_mixture_layouts(config: CourseConfig, embodiment: str | None = None) ->
     if not config.mixture:
         return (config,)
 
-    layouts = tuple(load_course_config(entry) for entry, _ in config.mixture)
+    layouts = tuple(_with_shared(load_course_config(entry), config.mixture_shared) for entry, _ in config.mixture)
 
     if embodiment is not None:
         layouts = tuple(apply_embodiment_config(layout, embodiment) for layout in layouts)

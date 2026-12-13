@@ -1,0 +1,21 @@
+# Follow-up fix "replay the basic courses": fine-tuning on H06 (route
+# waypoints, sparse reward) with half of the episodes on the 11 skill courses
+# (dense reward). The hard course has weight 11, each skill course weight 1.
+# One episode clock for all: the skill courses run with the hard course's 60 s.
+meta: {id: H06_wp_replay, version: 1}
+mixture:
+  sampling: round_robin
+  shared: {max_episode_seconds: 60.0}
+  courses:
+    - {path: hard/H06_L02_02_wp.yaml, weight: 11}
+    - {path: skills/S01_straight_open.yaml}
+    - {path: skills/S02_straight_corridor.yaml}
+    - {path: skills/S03_corner_left.yaml}
+    - {path: skills/S04_corner_right.yaml}
+    - {path: skills/S05_opening_wide.yaml}
+    - {path: skills/S06_opening_narrow_v2.yaml}
+    - {path: skills/S07_detour_obstacle.yaml}
+    - {path: skills/S08_diagonal_room.yaml}
+    - {path: skills/S09_arrive_hold_v2.yaml}
+    - {path: skills/S10_floor_gap_v2.yaml}
+    - {path: skills/S11_turn_around_v2.yaml}

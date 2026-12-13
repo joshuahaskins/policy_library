@@ -21,6 +21,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 import yaml
 
 from . import algorithms, resume
@@ -117,8 +119,15 @@ def build_parser() -> argparse.ArgumentParser:
     library.add_argument("--select-epsilon", type=float, default=0.1,
                          help="Chance per step that a random candidate acts instead of the critic's choice.")
     library.add_argument("--init-from", default=None,
-                         help="Start from this policy: a .zip, or generalist_best / generalist_final (the G_all_skills run "
-                         "of the same algorithm and seed). Its network shape is kept; the replay buffer starts empty.")
+                         help="Start from this policy: a .zip; generalist_best / generalist_final (the G_all_skills run "
+                         "of the same algorithm and seed); or run:<phase>/<task> (that run's final.zip, same algorithm "
+                         "and seed). Its network shape is kept, the learning rate comes from this run's config, and "
+                         "the replay buffer starts empty.")
+    fixes = parser.add_argument_group("fine-tuning fixes (see training/diagnostics.py)")
+    fixes.add_argument("--freeze-layers", type=int, default=0,
+                       help="Keep the first N hidden layers of the actor and critics fixed.")
+    fixes.add_argument("--actor-warmup-steps", type=int, default=0,
+                       help="Keep the whole actor fixed for the first N steps, so the critic adapts first.")
     adaptive = parser.add_argument_group(
         "adaptive budget",
         "Train until learned instead of for a fixed step count (see training/adaptive.py). "
@@ -420,6 +429,10 @@ def _initial_model(args, config, env):
     if args.init_from in ("generalist_best", "generalist_final"):
         run, path, steps = generalist_checkpoint(args.run_root, args.algorithm, args.seed, args.init_from.removeprefix("generalist_"))
         source = {"from": args.init_from, "run": run["run_id"], "checkpoint": path.name, "checkpoint_timesteps": steps}
+    elif str(args.init_from).startswith("run:"):
+        run = _named_run(args.run_root, str(args.init_from)[4:], args.algorithm, args.seed)
+        path = run["dir"] / "checkpoints" / "final.zip"
+        source = {"from": args.init_from, "run": run["run_id"], "checkpoint": path.name}
     else:
         path = Path(args.init_from)
         source = {"from": str(path)}
@@ -427,6 +440,12 @@ def _initial_model(args, config, env):
     model = algorithms.model_class(args.algorithm).load(path, env=env, device=args.device)
     model.verbose = args.verbose
     model.learning_starts = int(config["learning_starts"])
+    # This run's learning rate, not the checkpoint's (needed for the
+    # lower-learning-rate fix; the same value otherwise).
+    from stable_baselines3.common.utils import get_schedule_fn
+
+    model.learning_rate = float(config["learning_rate"])
+    model.lr_schedule = get_schedule_fn(model.learning_rate)
     # The checkpoint remembers its own step count (e.g. 7M); this run's budget
     # and logs count from 0.
     model.num_timesteps = 0
@@ -435,6 +454,53 @@ def _initial_model(args, config, env):
     source["net_arch"] = model.policy_kwargs.get("net_arch")
 
     return model, source
+
+
+def _named_run(run_root, name: str, algorithm: str, seed: int) -> dict[str, Any]:
+    """The newest completed run <phase>/<task> of this algorithm and seed."""
+    from .package import find_runs
+
+    phase, _, task = name.partition("/")
+    runs = [
+        r for r in find_runs(run_root, [phase])
+        if r["latest"] and r["metadata"].get("task") == task
+        and r["metadata"].get("algorithm") == algorithm and int(r["metadata"].get("seed", -1)) == int(seed)
+    ]
+
+    if not runs:
+        raise SystemExit(f"--init-from run:{name}: no completed {algorithm} seed {seed} run of {phase}/{task}.")
+
+    return runs[0]
+
+
+def _probes(args, config, model, run_dir, *, resumed: bool):
+    """Probe states (training course + probe courses) and the starting policy's
+    actions on them, saved so a resumed run measures drift from the same start."""
+    from goal_grid_env.environments.gymnasium import make_gym_environment
+
+    from .diagnostics import DEFAULT_PROBE_ENV, collect_probe, course_count
+
+    path = run_dir / "metrics" / "probe.npz"
+
+    if resumed and path.exists():
+        saved = np.load(path)
+        probes = {g: saved[f"{g}_states"] for g in ("course", "skills")}
+        start = {g: saved[f"{g}_start"] for g in ("course", "skills")}
+
+        return probes, start
+
+    probes = {}
+
+    for group, name in (("course", args.eval_env or args.env), ("skills", config.get("probe_env") or DEFAULT_PROBE_ENV)):
+        env = make_gym_environment(difficulty=name, embodiment=args.embodiment, seed=31_000)
+
+        try:
+            episodes = 3 if group == "course" else course_count(env)
+            probes[group] = collect_probe(model, env, episodes=episodes, every=4, limit=1000, seed=31_000)
+        finally:
+            env.close()
+
+    return probes, None
 
 
 def _attach_library(args, model, run_dir, metadata, *, resumed: bool):
@@ -599,6 +665,48 @@ def train(args: argparse.Namespace) -> Path:
                 name_prefix="step",
             )
         )
+
+    frozen = int(getattr(args, "freeze_layers", 0) or 0)
+
+    if frozen > 0:
+        from .diagnostics import freeze_hidden_layers
+
+        metadata["frozen_layers"] = freeze_hidden_layers(model, frozen)
+        write_json(run_dir / "metadata.json", metadata)
+
+    warmup = int(getattr(args, "actor_warmup_steps", 0) or 0)
+
+    if warmup > 0:
+        from .diagnostics import ActorWarmup
+
+        callbacks.append(ActorWarmup(warmup))
+
+    if int(config.get("diagnostics_every_steps", 0)) > 0:
+        from .diagnostics import DiagnosticsCallback
+
+        probes, start = _probes(args, config, model, run_dir, resumed=state is not None)
+        diagnostics = DiagnosticsCallback(run_dir / "metrics" / "diagnostics.csv", probes,
+                                          int(config["diagnostics_every_steps"]), append=state is not None, start=start)
+
+        if start is None:  # record the starting actions now, before any update
+            diagnostics.init_callback(model)
+            diagnostics._start = {g: diagnostics._actions(s) for g, s in probes.items()}
+            np.savez_compressed(run_dir / "metrics" / "probe.npz",
+                                **{f"{g}_states": s for g, s in probes.items()},
+                                **{f"{g}_start": a for g, a in diagnostics._start.items()})
+
+        callbacks.append(diagnostics)
+
+    if int(config.get("retention_every_steps", 0)) > 0:
+        from goal_grid_env.environments.gymnasium import make_gym_environment
+
+        from .diagnostics import DEFAULT_PROBE_ENV, RetentionCallback
+
+        retention_env = make_gym_environment(difficulty=config.get("probe_env") or DEFAULT_PROBE_ENV,
+                                             embodiment=args.embodiment, seed=32_000)
+        callbacks.append(RetentionCallback(run_dir / "metrics" / "retention.csv", retention_env,
+                                           int(config["retention_every_steps"]), int(config.get("retention_episodes", 5)),
+                                           seed=32_000, append=state is not None))
 
     resume_every = int(config.get("resume_every_steps", 0))
 

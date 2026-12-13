@@ -1,0 +1,41 @@
+# Follow-up experiment B (advisor question 1): forgetting or loss of
+# plasticity? Relearn three skills (dense reward, 300k steps) from four
+# starting networks, all 3x256 TD3 of the same seed:
+#   fresh          a new network (scratch)
+#   gen_best       the generalist's best checkpoint (healthy)
+#   gen_final      the generalist after 15M steps (collapsed during its own training)
+#   ft_collapsed   the generalist fine-tuned for 1M steps on H06 (collapsed to 0%)
+# If the collapsed networks relearn much more slowly than a fresh one, they
+# have lost plasticity; if they relearn fast, the skills were only overwritten.
+# Diagnostics (dormant units, feature rank) are logged from the first step.
+# ft_collapsed needs the hard-phase H06_wp__generalist_ft runs (done 3 Dec).
+
+name: followup_relearn
+phase: followup_relearn
+embodiment: ant
+algorithms: [td3]
+seeds: [0, 1, 2]
+
+wandb:
+  project: skill-library
+  entity: null
+  mode: online
+
+total_timesteps: 300000
+set: ["diagnostics_every_steps=5000", "video.final_episodes=1"]
+
+tasks:
+  - {task: S01__fresh, env: skills/S01_straight_open, method: scratch, set: ["net_arch={pi: [256, 256, 256], qf: [256, 256, 256]}"]}
+  - {task: S01__gen_best, env: skills/S01_straight_open, method: generalist, args: [--init-from, "generalist_best"]}
+  - {task: S01__gen_final, env: skills/S01_straight_open, method: generalist, args: [--init-from, "generalist_final"]}
+  - {task: S01__ft_collapsed, env: skills/S01_straight_open, method: generalist, args: [--init-from, "run:hard/H06_wp__generalist_ft"]}
+
+  - {task: S03__fresh, env: skills/S03_corner_left, method: scratch, set: ["net_arch={pi: [256, 256, 256], qf: [256, 256, 256]}"]}
+  - {task: S03__gen_best, env: skills/S03_corner_left, method: generalist, args: [--init-from, "generalist_best"]}
+  - {task: S03__gen_final, env: skills/S03_corner_left, method: generalist, args: [--init-from, "generalist_final"]}
+  - {task: S03__ft_collapsed, env: skills/S03_corner_left, method: generalist, args: [--init-from, "run:hard/H06_wp__generalist_ft"]}
+
+  - {task: S07__fresh, env: skills/S07_detour_obstacle, method: scratch, set: ["net_arch={pi: [256, 256, 256], qf: [256, 256, 256]}"]}
+  - {task: S07__gen_best, env: skills/S07_detour_obstacle, method: generalist, args: [--init-from, "generalist_best"]}
+  - {task: S07__gen_final, env: skills/S07_detour_obstacle, method: generalist, args: [--init-from, "generalist_final"]}
+  - {task: S07__ft_collapsed, env: skills/S07_detour_obstacle, method: generalist, args: [--init-from, "run:hard/H06_wp__generalist_ft"]}

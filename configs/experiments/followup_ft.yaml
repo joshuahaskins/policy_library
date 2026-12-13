@@ -1,0 +1,46 @@
+# Follow-up experiments A and C (advisor questions 1, 2 and 4): why does
+# fine-tuning the generalist on a hard course collapse, and do cheap fixes help?
+#
+# Every task fine-tunes the TD3 generalist's best checkpoint for 500k steps on
+# a hard course with route waypoints (sparse reward), with:
+#   diagnostics every 5k steps -> metrics/diagnostics.csv: critic values and
+#     actor drift on fixed probe states, dormant units, feature rank, losses
+#   skill retention every 50k  -> metrics/retention.csv: success on the 11
+#     skill courses (5 episodes each), measured before the first update too
+#
+#   ft_baseline        plain fine-tuning (the collapse to reproduce)
+#   ft_replay          half the episodes on the 11 skill courses (dense reward)
+#   ft_lowlr           learning rate 3e-5 instead of 3e-4
+#   ft_freeze2         first 2 of 3 hidden layers of actor and critics fixed
+#   ft_critic_warmup   actor fixed for the first 100k steps; the critic adapts first
+#
+#   python scripts/launch.py --experiment configs/experiments/followup_ft.yaml suite \
+#       --algorithm td3 --gpus ... --runs-per-gpu 3
+
+name: followup_ft
+phase: followup_ft
+embodiment: ant
+algorithms: [td3]
+seeds: [0, 1, 2]
+
+wandb:
+  project: skill-library
+  entity: null
+  mode: online
+
+total_timesteps: 500000
+set: ["eval.every_steps=25000", "eval.episodes=10", "video.final_episodes=2", "checkpoint_every_steps=50000",
+      "diagnostics_every_steps=5000", "retention_every_steps=50000", "retention_episodes=5"]
+
+tasks:
+  - {task: H06_wp__ft_baseline,      env: hard/H06_L02_02_wp, method: generalist, args: [--init-from, generalist_best]}
+  - {task: H06_wp__ft_replay,        env: followup/H06_wp_replay, eval_env: hard/H06_L02_02_wp, method: generalist, args: [--init-from, generalist_best]}
+  - {task: H06_wp__ft_lowlr,         env: hard/H06_L02_02_wp, method: generalist, args: [--init-from, generalist_best], set: ["learning_rate=0.00003"]}
+  - {task: H06_wp__ft_freeze2,       env: hard/H06_L02_02_wp, method: generalist, args: [--init-from, generalist_best, --freeze-layers, "2"]}
+  - {task: H06_wp__ft_critic_warmup, env: hard/H06_L02_02_wp, method: generalist, args: [--init-from, generalist_best, --actor-warmup-steps, "100000"]}
+
+  - {task: H03_wp__ft_baseline,      env: hard/H03_L01_03_wp, method: generalist, args: [--init-from, generalist_best]}
+  - {task: H03_wp__ft_replay,        env: followup/H03_wp_replay, eval_env: hard/H03_L01_03_wp, method: generalist, args: [--init-from, generalist_best]}
+  - {task: H03_wp__ft_lowlr,         env: hard/H03_L01_03_wp, method: generalist, args: [--init-from, generalist_best], set: ["learning_rate=0.00003"]}
+  - {task: H03_wp__ft_freeze2,       env: hard/H03_L01_03_wp, method: generalist, args: [--init-from, generalist_best, --freeze-layers, "2"]}
+  - {task: H03_wp__ft_critic_warmup, env: hard/H03_L01_03_wp, method: generalist, args: [--init-from, generalist_best, --actor-warmup-steps, "100000"]}
