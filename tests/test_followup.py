@@ -170,3 +170,29 @@ def test_followup_experiments_load():
     assert len(jobs) == 12
     command = launch.train_command(jobs["S07__ft_collapsed"], relearn, run_root=Path("runs"), device="cuda")
     assert command[command.index("--init-from") + 1] == "run:hard/H06_wp__generalist_ft"
+
+
+def test_init_seed_cycle_shares_source_networks(setup):
+    from goal_grid_env.training.train import main
+
+    root, hard, probe = setup
+    args = [a for a in TINY]
+    args[args.index("--seed") + 1] = "2"  # 2 mod 2 = 0: starts from the seed-0 generalist
+    run_dir = main(["--env", str(hard), "--task", "cycle", "--phase", "followup_relearn", "--method", "generalist",
+                    "--run-root", str(root), "--total-timesteps", "40", "--init-from", "generalist_best",
+                    "--init-seed-cycle", "2", *args])
+    metadata = json.loads((run_dir / "metadata.json").read_text())
+
+    assert metadata["seed"] == 2 and metadata["init_from"]["source_seed"] == 0
+    assert "/seed_0/" in metadata["init_from"]["run"]
+
+
+def test_s07_extension_experiment():
+    from goal_grid_env.training import launch
+
+    experiment = launch.load_experiment(REPO / "configs" / "experiments" / "followup_relearn_s07.yaml")
+    jobs = launch.build_jobs(experiment, algorithm="all")
+    assert len(jobs) == 3 * 9
+    job = next(j for j in jobs if j.task == "S07__ft_collapsed" and j.seed == 7)
+    command = launch.train_command(job, experiment, run_root=Path("runs"), device="cuda")
+    assert command[command.index("--init-seed-cycle") + 1] == "3" and command[command.index("--seed") + 1] == "7"

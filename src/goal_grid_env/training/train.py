@@ -123,6 +123,9 @@ def build_parser() -> argparse.ArgumentParser:
                          "of the same algorithm and seed); or run:<phase>/<task> (that run's final.zip, same algorithm "
                          "and seed). Its network shape is kept, the learning rate comes from this run's config, and "
                          "the replay buffer starts empty.")
+    library.add_argument("--init-seed-cycle", type=int, default=0,
+                         help="With generalist_* or run: sources, start from the source run of seed (--seed mod N) "
+                         "instead of --seed, so several training seeds share each source network. 0 = same seed.")
     fixes = parser.add_argument_group("fine-tuning fixes (see training/diagnostics.py)")
     fixes.add_argument("--freeze-layers", type=int, default=0,
                        help="Keep the first N hidden layers of the actor and critics fixed.")
@@ -426,17 +429,21 @@ def _initial_model(args, config, env):
     """A model loaded from --init-from, set up to train on this task."""
     from .zero_shot import generalist_checkpoint
 
+    cycle = int(getattr(args, "init_seed_cycle", 0) or 0)
+    source_seed = args.seed % cycle if cycle > 0 else args.seed
+
     if args.init_from in ("generalist_best", "generalist_final"):
-        run, path, steps = generalist_checkpoint(args.run_root, args.algorithm, args.seed, args.init_from.removeprefix("generalist_"))
+        run, path, steps = generalist_checkpoint(args.run_root, args.algorithm, source_seed, args.init_from.removeprefix("generalist_"))
         source = {"from": args.init_from, "run": run["run_id"], "checkpoint": path.name, "checkpoint_timesteps": steps}
     elif str(args.init_from).startswith("run:"):
-        run = _named_run(args.run_root, str(args.init_from)[4:], args.algorithm, args.seed)
+        run = _named_run(args.run_root, str(args.init_from)[4:], args.algorithm, source_seed)
         path = run["dir"] / "checkpoints" / "final.zip"
         source = {"from": args.init_from, "run": run["run_id"], "checkpoint": path.name}
     else:
         path = Path(args.init_from)
         source = {"from": str(path)}
 
+    source["source_seed"] = source_seed if not Path(str(args.init_from)).suffix else None
     model = algorithms.model_class(args.algorithm).load(path, env=env, device=args.device)
     model.verbose = args.verbose
     model.learning_starts = int(config["learning_starts"])

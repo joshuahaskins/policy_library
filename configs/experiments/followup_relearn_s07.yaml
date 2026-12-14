@@ -1,0 +1,27 @@
+# Follow-up experiment B, extended (14 Dec): S07 (detour around an obstacle)
+# was too slow to settle in 300k steps, and the 3-seed results looked
+# seed-dependent. Relearn S07 for 1M steps from three starting networks, with
+# 9 training seeds each: seed n starts from source network n mod 3
+# (--init-seed-cycle 3), so every source network gets three independent runs.
+#   fresh          a new 3x256 network (no source)
+#   gen_best       the generalist's best checkpoint
+#   ft_collapsed   the generalist fine-tuned 1M on H06 (collapsed)
+
+name: followup_relearn_s07
+phase: followup_relearn_s07
+embodiment: ant
+algorithms: [td3]
+seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8]
+
+wandb:
+  project: skill-library
+  entity: null
+  mode: online
+
+total_timesteps: 1000000
+set: ["eval.every_steps=50000", "eval.episodes=20", "diagnostics_every_steps=25000", "video.final_episodes=1"]
+
+tasks:
+  - {task: S07__fresh,        env: skills/S07_detour_obstacle, method: scratch, set: ["net_arch={pi: [256, 256, 256], qf: [256, 256, 256]}"]}
+  - {task: S07__gen_best,     env: skills/S07_detour_obstacle, method: generalist, args: [--init-from, generalist_best, --init-seed-cycle, "3"]}
+  - {task: S07__ft_collapsed, env: skills/S07_detour_obstacle, method: generalist, args: [--init-from, "run:hard/H06_wp__generalist_ft", --init-seed-cycle, "3"]}
